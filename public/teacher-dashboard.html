@@ -78,6 +78,8 @@
         margin: 0;
         padding: 0;
         min-height: 100vh;
+        max-width: 100%;
+        overflow-x: clip;
       }
 
       body {
@@ -128,6 +130,22 @@
         display: grid;
         grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
         min-height: 100vh;
+        max-width: 100%;
+        overflow-x: clip;
+      }
+
+      /* Mobile sidebar backdrop */
+      .sidebar-backdrop {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 45;
+        background-color: var(--backdrop);
+        backdrop-filter: blur(2px);
+      }
+
+      .sidebar-backdrop.open {
+        display: block;
       }
 
       /* Sidebar Navigation */
@@ -142,14 +160,44 @@
         border-right: 1px solid var(--border);
         padding: 20px 16px;
         z-index: 25;
+        overflow-y: auto;
       }
 
       .brand-lockup {
         display: flex;
         align-items: center;
-        gap: 12px;
+        justify-content: space-between;
+        gap: 10px;
         padding: 4px 6px 18px;
         border-bottom: 1px solid var(--border);
+      }
+
+      .brand-lockup-left {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-width: 0;
+      }
+
+      .sidebar-close-btn {
+        display: none;
+        width: 36px;
+        height: 36px;
+        align-items: center;
+        justify-content: center;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background-color: var(--surface-subtle);
+        color: var(--ink-secondary);
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .sidebar-close-btn:hover {
+        color: var(--ink);
+        border-color: var(--border-strong);
       }
 
       .brand-seal {
@@ -298,6 +346,32 @@
         border-bottom: 1px solid var(--border);
       }
 
+      .topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex: 1;
+      }
+
+      .mobile-menu-btn {
+        display: none;
+        width: 40px;
+        height: 40px;
+        align-items: center;
+        justify-content: center;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-strong);
+        background-color: var(--surface-subtle);
+        color: var(--ink);
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      .mobile-menu-btn:hover {
+        background-color: var(--surface-hover);
+      }
+
       .topbar-breadcrumb {
         display: flex;
         align-items: center;
@@ -307,6 +381,14 @@
         color: var(--ink-muted);
         white-space: nowrap;
         overflow: hidden;
+        min-width: 0;
+      }
+
+      .topbar-prefix {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
       }
 
       .topbar-breadcrumb strong {
@@ -1290,7 +1372,7 @@
       .device-control-box {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
+        align-items: flex-start;
         justify-content: space-between;
         gap: 14px;
         padding: 14px 16px;
@@ -1301,7 +1383,6 @@
 
       .device-id-readout {
         display: inline-block;
-        margin-top: 6px;
         padding: 3px 9px;
         border-radius: 5px;
         border: 1px dashed var(--border-strong);
@@ -1309,6 +1390,41 @@
         font-size: 12px;
         font-weight: 600;
         color: var(--ink-secondary);
+        word-break: break-all;
+      }
+
+      .device-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .device-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background-color: var(--surface);
+      }
+
+      .device-chip-meta {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .device-slot-label {
+        font-size: 11.5px;
+        font-weight: 800;
+        color: var(--ink-muted);
+        white-space: nowrap;
       }
 
       /* Toast Notifications */
@@ -1370,44 +1486,45 @@
         }
       }
 
-      @media (max-width: 900px) {
+      @media (max-width: 960px) {
         .app-shell {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .mobile-menu-btn {
+          display: inline-flex;
+        }
+        .sidebar-close-btn {
+          display: inline-flex;
         }
         .sidebar {
-          position: static;
-          height: auto;
-          border-right: none;
-          border-bottom: 1px solid var(--border);
-          padding: 14px 16px;
+          position: fixed;
+          inset: 0 auto 0 0;
+          width: min(86vw, 300px);
+          max-width: 100vw;
+          height: 100vh;
+          height: 100dvh;
+          border-right: 1px solid var(--border);
+          border-bottom: none;
+          padding: 18px 14px;
+          z-index: 55;
+          transform: translateX(-105%);
+          transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+          box-shadow: 0 20px 50px rgba(15, 23, 42, 0.28);
         }
-        .sidebar-nav {
-          flex-direction: row;
-          overflow-x: auto;
-          margin-top: 12px;
-          padding-bottom: 4px;
-        }
-        .nav-section-label {
-          display: none;
-        }
-        .nav-item {
-          width: auto;
-          flex-shrink: 0;
-        }
-        .sidebar-footer {
-          flex-direction: row;
-          margin-top: 10px;
-          padding-top: 10px;
+        .sidebar.drawer-open {
+          transform: translateX(0);
         }
         .topbar {
           padding: 10px 16px;
-          gap: 12px;
+          gap: 10px;
+          min-height: 58px;
         }
         .topbar-meta {
           display: none;
         }
         .workspace-body {
-          padding: 16px 16px 36px;
+          padding: 16px 14px 36px;
+          gap: 18px;
         }
         .presets-grid {
           grid-template-columns: 1fr;
@@ -1417,8 +1534,149 @@
         }
       }
 
+      @media (max-width: 640px) {
+        .topbar {
+          padding: 10px 12px;
+          gap: 8px;
+        }
+        .topbar-prefix {
+          display: none;
+        }
+        .topbar-breadcrumb {
+          font-size: 14.5px;
+        }
+        .topbar-actions .btn {
+          min-height: 36px;
+          padding: 6px 12px;
+          font-size: 12.5px;
+        }
+        .workspace-body {
+          padding: 14px 12px 32px;
+          gap: 14px;
+        }
+        .panel-header {
+          padding: 14px;
+          gap: 10px;
+        }
+        .panel-title {
+          font-size: 15px;
+        }
+        .toolbar-row {
+          padding: 12px 14px;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 10px;
+        }
+        .search-input,
+        #rankingSearchInput,
+        #newStudentNameInput,
+        #chapterStudentSelect {
+          min-width: 0 !important;
+          max-width: 100% !important;
+          width: 100%;
+        }
+        .segmented-filters {
+          width: 100%;
+          flex-wrap: wrap;
+        }
+        .filter-btn {
+          flex: 1 1 auto;
+          text-align: center;
+          padding: 6px 10px;
+        }
+        .register-drawer {
+          padding: 14px;
+        }
+        .register-form {
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .register-form .btn {
+          width: 100%;
+          white-space: normal;
+          text-align: center;
+        }
+        .broadcast-card-head,
+        .broadcast-body {
+          padding: 12px 14px;
+        }
+        .weakspots-grid,
+        .bank-drills-grid {
+          padding: 14px;
+        }
+        .table-scroll {
+          max-width: 100%;
+          -webkit-overflow-scrolling: touch;
+        }
+        thead th {
+          padding: 10px 11px;
+          font-size: 11.5px;
+        }
+        tbody td {
+          padding: 10px 11px;
+          font-size: 12.5px;
+        }
+        .mistake-q-cell {
+          min-width: 200px;
+          max-width: 260px;
+        }
+        .modal-backdrop {
+          padding: 10px;
+        }
+        .modal-dialog,
+        .modal-dialog.wide {
+          max-width: 100%;
+          max-height: 92vh;
+          max-height: 92dvh;
+          border-radius: var(--radius-md);
+        }
+        .modal-header {
+          padding: 14px 16px;
+          flex-wrap: wrap;
+          gap: 10px;
+        }
+        .modal-title {
+          font-size: 16px;
+        }
+        .modal-body {
+          padding: 14px 16px;
+          gap: 14px;
+        }
+        .modal-footer {
+          padding: 12px 16px;
+          flex-direction: column;
+          align-items: stretch;
+        }
+        .modal-footer > div {
+          width: 100%;
+          justify-content: flex-end;
+          flex-wrap: wrap;
+        }
+        .device-control-box {
+          padding: 12px;
+        }
+        .device-control-box > div {
+          min-width: 0 !important;
+          width: 100%;
+        }
+        .device-control-box > .btn {
+          width: 100%;
+        }
+        .toast-stack {
+          left: 12px;
+          right: 12px;
+          bottom: 12px;
+        }
+        .toast {
+          min-width: 0;
+          max-width: 100%;
+          width: 100%;
+        }
+      }
+
       @media (max-width: 560px) {
-        .kpi-grid {
+        .kpi-grid,
+        .bank-drills-grid {
           grid-template-columns: 1fr;
         }
         .chapters-toggle-grid {
@@ -1539,8 +1797,20 @@
         }
       }
 
+      @media (max-width: 640px) {
+        .kpi-grid-5 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px;
+        }
+      }
+
       @media (max-width: 560px) {
-        .kpi-grid-6,
+        .kpi-grid-6 {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 360px) {
         .kpi-grid-5 {
           grid-template-columns: 1fr;
         }
@@ -1558,12 +1828,23 @@
   </head>
   <body>
     <div class="app-shell">
+      <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
       <!-- ==================== Sidebar Navigation ==================== -->
-      <aside class="sidebar" aria-label="Teacher Dashboard Primary Navigation">
+      <aside class="sidebar" id="dashboardSidebar" aria-label="Teacher Dashboard Primary Navigation">
         <div>
           <div class="brand-lockup">
-            <span class="brand-seal font-hanzi" aria-hidden="true">师</span>
-            <div class="brand-name">Teacher Dashboard</div>
+            <div class="brand-lockup-left">
+              <span class="brand-seal font-hanzi" aria-hidden="true">师</span>
+              <div class="brand-name">Teacher Dashboard</div>
+            </div>
+            <button
+              type="button"
+              id="closeSidebarBtn"
+              class="sidebar-close-btn"
+              aria-label="Close navigation menu"
+            >
+              &times;
+            </button>
           </div>
 
           <nav class="sidebar-nav" role="tablist" aria-label="Workspace Sections">
@@ -1685,10 +1966,28 @@
       <div class="main-column">
         <!-- Topbar -->
         <header class="topbar">
-          <div class="topbar-breadcrumb">
-            <span>HSK 3.0 Level 1</span>
-            <span aria-hidden="true">/</span>
-            <strong id="topbarActiveTitle">Class Overview</strong>
+          <div class="topbar-left">
+            <button
+              type="button"
+              id="mobileMenuBtn"
+              class="mobile-menu-btn"
+              aria-label="Open navigation menu"
+              aria-controls="dashboardSidebar"
+              aria-expanded="false"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+            <div class="topbar-breadcrumb">
+              <span class="topbar-prefix">
+                <span>HSK 3.0 Level 1</span>
+                <span aria-hidden="true">/</span>
+              </span>
+              <strong id="topbarActiveTitle">Class Overview</strong>
+            </div>
           </div>
 
           <div class="topbar-meta tabular-nums">
@@ -2261,24 +2560,24 @@
             <div id="accessChaptersGrid" class="chapters-toggle-grid"></div>
           </div>
 
-          <!-- 3. Single-Device Lock Control -->
+          <!-- 3. Multi-Device Lock Control (Up to 2 Devices) -->
           <div>
             <h3 class="access-section-title">
-              <span>3. Single-Device Lock Protection</span>
+              <span>3. Device Lock Protection (Up to 2 Devices)</span>
             </h3>
             <div class="device-control-box">
               <div style="flex:1;min-width:220px">
                 <div style="font-size:13.5px;font-weight:800">
                   Current Status:
-                  <span id="accessDeviceStatusText" class="tone-muted">Unbound</span>
+                  <span id="accessDeviceStatusText" class="tone-muted">Unbound (0 / 2)</span>
                 </div>
                 <div style="font-size:12px;color:var(--ink-muted);margin-top:2px">
-                  The access code binds automatically to the first device used to sign in. Click Reset Device if the student switches phones or computers.
+                  Each student account can bind automatically to up to 2 devices (for example, a phone and a laptop). A 3rd device is blocked until you remove a device or reset all bindings.
                 </div>
-                <span id="accessDeviceIdCode" class="device-id-readout font-mono" dir="ltr" style="display:none"></span>
+                <div id="accessDeviceList" class="device-list" style="display:none"></div>
               </div>
               <button type="button" id="resetDeviceBtn" class="btn btn-danger-outline" disabled>
-                Reset Device Binding
+                Reset All Devices
               </button>
             </div>
           </div>
@@ -2288,7 +2587,7 @@
           <span id="accessSyncHint" style="font-size:12px;color:var(--ink-muted)">
             Granular permissions are saved immediately as JSON to Column 14 in Google Sheets.
           </span>
-          <div style="display:flex;align-items:center;gap:10px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end">
             <button type="button" id="cancelAccessModalBtn" class="btn">Cancel</button>
             <button type="button" id="saveAccessBtn" class="btn btn-primary">
               Save &amp; Apply Permissions
@@ -2459,7 +2758,7 @@
               The default URL matches the student portal configuration (src/config/appConfig.ts). Update it to point to your new English Google Sheet deployment anytime.
             </p>
           </div>
-          <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px">
+          <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap">
             <button type="button" id="resetDefaultUrlBtn" class="btn">Restore Default URL</button>
             <button type="submit" class="btn btn-primary">Save &amp; Refresh Data</button>
           </div>
@@ -2481,6 +2780,43 @@
         var STORAGE_URL_KEY = 'hsk1_en_teacher_sheets_url_v1';
         var STORAGE_THEME_KEY = 'hsk1_en_teacher_theme_v1';
         var LOCAL_REGISTERED_STUDENTS_KEY = 'hsk1_en_registered_students_v1';
+        var MAX_BOUND_DEVICES = 2;
+
+        function parseBoundDeviceIds(raw) {
+          var items = [];
+          if (Array.isArray(raw)) {
+            items = raw.map(function (v) { return String(v || '').trim(); });
+          } else {
+            var str = String(raw === null || raw === undefined ? '' : raw).trim();
+            if (!str) return [];
+            if (str.charAt(0) === '[') {
+              try {
+                var parsed = JSON.parse(str);
+                if (Array.isArray(parsed)) {
+                  items = parsed.map(function (v) { return String(v || '').trim(); });
+                }
+              } catch (e) {
+                items = str.split(/[,;\n]+/);
+              }
+            } else {
+              items = str.split(/[,;\n]+/);
+            }
+          }
+          var unique = [];
+          var seen = {};
+          for (var i = 0; i < items.length; i++) {
+            var clean = String(items[i] || '').trim();
+            if (!clean || seen[clean]) continue;
+            seen[clean] = true;
+            unique.push(clean);
+            if (unique.length >= MAX_BOUND_DEVICES) break;
+          }
+          return unique;
+        }
+
+        function serializeBoundDeviceIds(list) {
+          return parseBoundDeviceIds(list).join(',');
+        }
 
         var CHAPTERS_META = [
           { id: 1, zh: '一', lessonZh: '第1课', ar: 'Chapter 1', subtitle: 'Greetings & Introductions (AI小语，你好！)', vocabCount: 13, sentenceCount: 14 },
@@ -2581,7 +2917,7 @@
               { chapterId: 5, solved: 25, correct: 22, wrong: 3 }
             ]),
             unlockedAccess: { chapters: ALL_CHAPTER_NUMS.slice() },
-            boundDeviceId: 'DEV-B4C198D277A0'
+            boundDeviceId: 'DEV-B4C198D277A0,DEV-C8E401F932B1'
           },
           {
             studentId: 'ST03',
@@ -2680,6 +3016,10 @@
 
         // DOM references
         var elHtml = document.documentElement;
+        var elSidebar = document.getElementById('dashboardSidebar');
+        var elSidebarBackdrop = document.getElementById('sidebarBackdrop');
+        var elMobileMenuBtn = document.getElementById('mobileMenuBtn');
+        var elCloseSidebarBtn = document.getElementById('closeSidebarBtn');
         var elTopbarTitle = document.getElementById('topbarActiveTitle');
         var elConnectionStatus = document.getElementById('connectionStatusText');
         var elLastFetch = document.getElementById('lastFetchLabel');
@@ -2795,7 +3135,7 @@
         var elChaptersSelectAllBtn = document.getElementById('chaptersSelectAllBtn');
         var elChaptersClearAllBtn = document.getElementById('chaptersClearAllBtn');
         var elAccessDeviceStatusText = document.getElementById('accessDeviceStatusText');
-        var elAccessDeviceIdCode = document.getElementById('accessDeviceIdCode');
+        var elAccessDeviceList = document.getElementById('accessDeviceList');
         var elResetDeviceBtn = document.getElementById('resetDeviceBtn');
         var elPresetFreeTrialBtn = document.getElementById('presetFreeTrialBtn');
         var elPresetAvailable15Btn = document.getElementById('presetAvailable15Btn');
@@ -3225,7 +3565,7 @@
             chapterExamResults: parseChapterExamResults(row.chapterExamResults || row.hskMockResults),
             finalExamResults: parseFinalExamResults(row.finalExamResults || row.hskPatternStats),
             unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-            boundDeviceId: String(row.boundDeviceId || '').trim()
+            boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(row.boundDeviceId))
           };
         }
 
@@ -3262,7 +3602,7 @@
             var tier = classifyAccessTier(s.unlockedAccess);
             if (tier === 'vip') vipCount += 1;
             else if (tier === 'partial') partialCount += 1;
-            if (s.boundDeviceId) boundCount += 1;
+            if (parseBoundDeviceIds(s.boundDeviceId).length > 0) boundCount += 1;
 
             totalSolvedAll += s.totalSolved;
             totalCorrectAll += s.correctCount;
@@ -3315,7 +3655,7 @@
               if (!hit) return false;
             }
             if (mode === 'all') return true;
-            if (mode === 'bound') return Boolean(s.boundDeviceId);
+            if (mode === 'bound') return parseBoundDeviceIds(s.boundDeviceId).length > 0;
             return classifyAccessTier(s.unlockedAccess) === mode;
           });
 
@@ -3342,7 +3682,16 @@
 
           elTableBody.innerHTML = filtered.map(function (s) {
             var chSummary = formatChaptersSummary(s.unlockedAccess);
-            var isBound = Boolean(s.boundDeviceId);
+            var boundDevices = parseBoundDeviceIds(s.boundDeviceId);
+            var boundCount = boundDevices.length;
+            var deviceTone = boundCount === 0 ? 'tone-muted' : boundCount >= MAX_BOUND_DEVICES ? 'tone-amber' : 'tone-jade';
+            var deviceStatusLabel =
+              boundCount === 0
+                ? 'Unbound (0 / ' + MAX_BOUND_DEVICES + ')'
+                : boundCount >= MAX_BOUND_DEVICES
+                  ? boundCount + ' / ' + MAX_BOUND_DEVICES + ' Full 📱'
+                  : boundCount + ' / ' + MAX_BOUND_DEVICES + ' Bound 📱';
+            var deviceIdsPreview = boundDevices.map(function (id) { return id.slice(0, 12); }).join(' · ');
             var grade = getOverallGrade(s.accuracyPercent, s.totalSolved);
 
             return (
@@ -3357,12 +3706,12 @@
               '<span class="status-line tabular-nums ' + chSummary.tone + '">' + escapeHtml(chSummary.text) + '</span>' +
               '</td>' +
               '<td>' +
-              '<span class="status-line ' + (isBound ? 'tone-jade' : 'tone-muted') + '">' +
-              (isBound ? 'Bound 📱' : 'Unbound') +
+              '<span class="status-line tabular-nums ' + deviceTone + '">' +
+              escapeHtml(deviceStatusLabel) +
               '</span>' +
-              (isBound
-                ? '<span class="sub-meta font-mono" dir="ltr" style="text-align:left">' + escapeHtml(s.boundDeviceId.slice(0, 14)) + '</span>'
-                : '<span class="sub-meta">Awaiting first sign-in</span>') +
+              (boundCount > 0
+                ? '<span class="sub-meta font-mono" dir="ltr" style="text-align:left">' + escapeHtml(deviceIdsPreview) + '</span>'
+                : '<span class="sub-meta">Up to ' + MAX_BOUND_DEVICES + ' devices allowed</span>') +
               '</td>' +
               '<td class="tabular-nums">' +
               '<strong class="' + grade.tone + '">' + (s.totalSolved > 0 ? s.accuracyPercent + '%' : '—') + '</strong>' +
@@ -3614,20 +3963,50 @@
           return out;
         }
 
-        function renderAccessDevicePanel(deviceId) {
-          var clean = String(deviceId || '').trim();
-          var bound = Boolean(clean);
-          elAccessHeaderDeviceSummary.textContent = bound ? 'Device: Bound 📱' : 'Device: Unbound';
-          elAccessDeviceStatusText.textContent = bound ? 'Bound to device 📱' : 'Unbound';
-          elAccessDeviceStatusText.className = bound ? 'tone-jade' : 'tone-muted';
-          if (bound) {
-            elAccessDeviceIdCode.textContent = clean;
-            elAccessDeviceIdCode.style.display = 'inline-block';
+        function renderAccessDevicePanel(boundRaw) {
+          var devices = parseBoundDeviceIds(boundRaw);
+          var count = devices.length;
+          var hasBound = count > 0;
+
+          elAccessHeaderDeviceSummary.textContent =
+            'Devices: ' + count + ' / ' + MAX_BOUND_DEVICES + (hasBound ? ' 📱' : '');
+
+          if (count === 0) {
+            elAccessDeviceStatusText.textContent = 'Unbound (0 / ' + MAX_BOUND_DEVICES + ')';
+            elAccessDeviceStatusText.className = 'tone-muted';
+          } else if (count >= MAX_BOUND_DEVICES) {
+            elAccessDeviceStatusText.textContent =
+              count + ' of ' + MAX_BOUND_DEVICES + ' devices bound (Limit reached) 📱';
+            elAccessDeviceStatusText.className = 'tone-amber';
           } else {
-            elAccessDeviceIdCode.textContent = '';
-            elAccessDeviceIdCode.style.display = 'none';
+            elAccessDeviceStatusText.textContent =
+              count + ' of ' + MAX_BOUND_DEVICES + ' devices bound 📱';
+            elAccessDeviceStatusText.className = 'tone-jade';
           }
-          elResetDeviceBtn.disabled = !bound;
+
+          if (elAccessDeviceList) {
+            if (hasBound) {
+              elAccessDeviceList.innerHTML = devices
+                .map(function (id, idx) {
+                  return (
+                    '<div class="device-chip-row">' +
+                    '<div class="device-chip-meta">' +
+                    '<span class="device-slot-label">Device ' + (idx + 1) + '</span>' +
+                    '<span class="device-id-readout font-mono" dir="ltr">' + escapeHtml(id) + '</span>' +
+                    '</div>' +
+                    '<button type="button" class="btn btn-sm btn-danger-outline" data-unbind-single-device="' + escapeHtml(id) + '">Remove</button>' +
+                    '</div>'
+                  );
+                })
+                .join('');
+              elAccessDeviceList.style.display = 'flex';
+            } else {
+              elAccessDeviceList.innerHTML = '';
+              elAccessDeviceList.style.display = 'none';
+            }
+          }
+
+          elResetDeviceBtn.disabled = !hasBound;
         }
 
         function openAccessModal(student) {
@@ -3721,6 +4100,57 @@
             });
         }
 
+        function handleUnbindSingleDevice(deviceIdToRemove) {
+          var target = state.editingAccessStudent;
+          if (!target || !deviceIdToRemove) return;
+
+          var currentDevices = parseBoundDeviceIds(target.boundDeviceId);
+          var remaining = currentDevices.filter(function (id) { return id !== deviceIdToRemove; });
+          var nextBound = serializeBoundDeviceIds(remaining);
+
+          target.boundDeviceId = nextBound;
+          state.students = state.students.map(function (st) {
+            if (st.uid === target.uid || st.studentCode.toLowerCase() === target.studentCode.toLowerCase()) {
+              return Object.assign({}, st, { boundDeviceId: nextBound });
+            }
+            return st;
+          });
+          if (state.selectedReportStudent && state.selectedReportStudent.uid === target.uid) {
+            state.selectedReportStudent.boundDeviceId = nextBound;
+          }
+
+          saveLocallyRegisteredStudent({
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode,
+            boundDeviceId: nextBound
+          });
+
+          renderAccessDevicePanel(nextBound);
+          renderAllViews();
+
+          var url = getSavedUrl();
+          fetch(url, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'unbindDevice',
+              studentId: target.studentId || target.studentCode,
+              studentName: target.studentName,
+              studentCode: target.studentCode,
+              deviceId: deviceIdToRemove
+            })
+          })
+            .then(function () {
+              showToast('Removed device from "' + target.studentName + '" (' + remaining.length + ' / ' + MAX_BOUND_DEVICES + ' bound).', 'ok');
+              setTimeout(function () { fetchStudentData(true); }, 1600);
+            })
+            .catch(function () {
+              showToast('Device removed locally; could not reach Google Sheets right now.', 'warn');
+            });
+        }
+
         function handleUnbindDevice() {
           var target = state.editingAccessStudent;
           if (!target) return;
@@ -3759,11 +4189,11 @@
             })
           })
             .then(function () {
-              showToast('Device binding cleared for "' + target.studentName + '". They can now sign in from a new device.', 'ok');
+              showToast('All bound devices cleared for "' + target.studentName + '". They can now sign in on up to ' + MAX_BOUND_DEVICES + ' devices.', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
             .catch(function () {
-              showToast('Device unbound locally; could not reach Google Sheets right now.', 'warn');
+              showToast('Devices unbound locally; could not reach Google Sheets right now.', 'warn');
             });
         }
 
@@ -5008,10 +5438,50 @@
             });
         }
 
+        /* ===================== Mobile Sidebar Drawer ===================== */
+        function openMobileSidebar() {
+          if (!elSidebar) return;
+          elSidebar.classList.add('drawer-open');
+          if (elSidebarBackdrop) elSidebarBackdrop.classList.add('open');
+          if (elMobileMenuBtn) elMobileMenuBtn.setAttribute('aria-expanded', 'true');
+          document.body.classList.add('modal-open');
+        }
+
+        function closeMobileSidebar() {
+          if (!elSidebar) return;
+          elSidebar.classList.remove('drawer-open');
+          if (elSidebarBackdrop) elSidebarBackdrop.classList.remove('open');
+          if (elMobileMenuBtn) elMobileMenuBtn.setAttribute('aria-expanded', 'false');
+          if (
+            !elAccessBackdrop.classList.contains('open') &&
+            !elReportBackdrop.classList.contains('open') &&
+            !elSettingsBackdrop.classList.contains('open')
+          ) {
+            document.body.classList.remove('modal-open');
+          }
+        }
+
+        if (elMobileMenuBtn) {
+          elMobileMenuBtn.addEventListener('click', function () {
+            if (elSidebar && elSidebar.classList.contains('drawer-open')) {
+              closeMobileSidebar();
+            } else {
+              openMobileSidebar();
+            }
+          });
+        }
+        if (elCloseSidebarBtn) {
+          elCloseSidebarBtn.addEventListener('click', closeMobileSidebar);
+        }
+        if (elSidebarBackdrop) {
+          elSidebarBackdrop.addEventListener('click', closeMobileSidebar);
+        }
+
         /* ===================== Tab Navigation ===================== */
         function switchTab(tabKey) {
           state.activeTab = tabKey;
           elTopbarTitle.textContent = TAB_TITLES[tabKey] || TAB_TITLES.overview;
+          closeMobileSidebar();
 
           navButtons.forEach(function (btn) {
             var active = btn.getAttribute('data-tab') === tabKey;
@@ -5257,6 +5727,14 @@
 
         elSaveAccessBtn.addEventListener('click', handleSaveAccess);
         elResetDeviceBtn.addEventListener('click', handleUnbindDevice);
+        if (elAccessDeviceList) {
+          elAccessDeviceList.addEventListener('click', function (e) {
+            var removeBtn = e.target && e.target.closest ? e.target.closest('[data-unbind-single-device]') : null;
+            if (!removeBtn) return;
+            var devId = removeBtn.getAttribute('data-unbind-single-device');
+            if (devId) handleUnbindSingleDevice(devId);
+          });
+        }
         elCloseAccessBtn.addEventListener('click', closeAccessModal);
         elCancelAccessBtn.addEventListener('click', closeAccessModal);
         elAccessBackdrop.addEventListener('click', function (e) {
@@ -5276,6 +5754,7 @@
 
         // Google Sheets Settings Modal Events
         elOpenSettingsBtn.addEventListener('click', function () {
+          closeMobileSidebar();
           elUrlInput.value = getSavedUrl();
           elSettingsBackdrop.classList.add('open');
           document.body.classList.add('modal-open');
@@ -5316,6 +5795,8 @@
             else if (elSettingsBackdrop.classList.contains('open')) {
               elSettingsBackdrop.classList.remove('open');
               document.body.classList.remove('modal-open');
+            } else if (elSidebar && elSidebar.classList.contains('drawer-open')) {
+              closeMobileSidebar();
             }
           }
         });

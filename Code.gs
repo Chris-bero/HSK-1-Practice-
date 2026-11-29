@@ -85,6 +85,51 @@ var WRONG_LOG_HEADERS = [
 
 var MAX_WRONG_ROWS_PER_REQUEST = 400;
 var MAX_ANALYTICS_GET_ROWS = 2000;
+var MAX_BOUND_DEVICES = 2;
+
+/**
+ * Parses a stored `boundDeviceId` cell (empty, single ID, comma-separated IDs, or array)
+ * into a deduplicated array of device IDs.
+ */
+function parseBoundDeviceIds_(raw) {
+  if (raw === null || raw === undefined || raw === '') return [];
+  var parts = [];
+  if (Array.isArray(raw)) {
+    parts = raw;
+  } else {
+    var str = String(raw).trim();
+    if (!str) return [];
+    if (str.charAt(0) === '[') {
+      try {
+        var parsed = JSON.parse(str);
+        if (Array.isArray(parsed)) {
+          parts = parsed;
+        } else {
+          parts = str.split(/[,;\n]+/);
+        }
+      } catch (eArr) {
+        parts = str.split(/[,;\n]+/);
+      }
+    } else {
+      parts = str.split(/[,;\n]+/);
+    }
+  }
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var id = String(parts[i] || '').trim();
+    if (id && !seen[id]) {
+      seen[id] = true;
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+function serializeBoundDeviceIds_(list) {
+  var normalized = parseBoundDeviceIds_(list);
+  return normalized.join(',');
+}
 
 /**
  * Resolves the main Students/Access sheet without ever accidentally picking
@@ -552,32 +597,74 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 4) Bind student device ID (Column 15 only — untouched logic)
+    // 4) Bind student device ID (Column 15 only — allows up to MAX_BOUND_DEVICES = 2 devices per student)
     if (data.action === 'bindDevice') {
-      var deviceToBind = String(data.boundDeviceId || data.deviceId || '').trim();
+      var incomingDevices = parseBoundDeviceIds_(data.deviceId || data.boundDeviceId || '');
       var bindRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
-      if (bindRowIndex > 0 && deviceToBind) {
-        var currentDevice = String(existingRows[bindRowIndex - 1][14] || '').trim();
-        if (!currentDevice || currentDevice === deviceToBind) {
-          sheet.getRange(bindRowIndex, 15).setValue(deviceToBind);
-          return ContentService.createTextOutput(JSON.stringify({ ok: true, bound: true }))
-            .setMimeType(ContentService.MimeType.JSON);
+      if (bindRowIndex > 0 && incomingDevices.length > 0) {
+        var currentDevices = parseBoundDeviceIds_(existingRows[bindRowIndex - 1][14]);
+        for (var dIdx = 0; dIdx < incomingDevices.length; dIdx++) {
+          var candidate = incomingDevices[dIdx];
+          if (currentDevices.indexOf(candidate) !== -1) {
+            continue;
+          }
+          if (currentDevices.length < MAX_BOUND_DEVICES) {
+            currentDevices.push(candidate);
+          } else {
+            return ContentService.createTextOutput(
+              JSON.stringify({
+                ok: false,
+                alreadyBound: true,
+                limitReached: true,
+                maxDevices: MAX_BOUND_DEVICES,
+                boundDevices: currentDevices,
+                boundDeviceId: serializeBoundDeviceIds_(currentDevices)
+              })
+            ).setMimeType(ContentService.MimeType.JSON);
+          }
         }
-        return ContentService.createTextOutput(JSON.stringify({ ok: false, alreadyBound: true }))
-          .setMimeType(ContentService.MimeType.JSON);
+        var nextBoundStr = serializeBoundDeviceIds_(currentDevices);
+        sheet.getRange(bindRowIndex, 15).setValue(nextBoundStr);
+        return ContentService.createTextOutput(
+          JSON.stringify({
+            ok: true,
+            bound: true,
+            maxDevices: MAX_BOUND_DEVICES,
+            boundDevices: currentDevices,
+            boundDeviceId: nextBoundStr
+          })
+        ).setMimeType(ContentService.MimeType.JSON);
       }
       return ContentService.createTextOutput(JSON.stringify({ ok: false, notFound: true }))
         .setMimeType(ContentService.MimeType.JSON);
     }
 
-    // 5) Unbind student device ID (clears Column 15 only — untouched logic)
+    // 5) Unbind student device ID(s) (Column 15 only: removes specific `deviceId` if provided, otherwise clears all)
     if (data.action === 'unbindDevice') {
       var unbindRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
+      var nextAfterUnbind = '';
       if (unbindRowIndex > 0) {
-        sheet.getRange(unbindRowIndex, 15).setValue('');
+        var singleDeviceToRemove = String(data.deviceId || '').trim();
+        if (singleDeviceToRemove) {
+          var existingDevices = parseBoundDeviceIds_(existingRows[unbindRowIndex - 1][14]);
+          var remaining = [];
+          for (var uIdx = 0; uIdx < existingDevices.length; uIdx++) {
+            if (existingDevices[uIdx] !== singleDeviceToRemove) {
+              remaining.push(existingDevices[uIdx]);
+            }
+          }
+          nextAfterUnbind = serializeBoundDeviceIds_(remaining);
+        }
+        sheet.getRange(unbindRowIndex, 15).setValue(nextAfterUnbind);
       }
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, unbound: true }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          ok: true,
+          unbound: true,
+          boundDeviceId: nextAfterUnbind,
+          boundDevices: parseBoundDeviceIds_(nextAfterUnbind)
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
     }
 
     // 6) Update student progress metrics (Columns 1..13 only; Columns 14..15 preserved intact)
@@ -718,7 +805,8 @@ function doGet(e) {
         }
 
         var rawBoundDevice = item.boundDeviceId !== undefined ? item.boundDeviceId : row[14];
-        var parsedBoundDevice = rawBoundDevice ? String(rawBoundDevice).trim() : '';
+        var parsedBoundDevices = parseBoundDeviceIds_(rawBoundDevice);
+        var parsedBoundDevice = serializeBoundDeviceIds_(parsedBoundDevices);
 
         students.push({
           studentId: String(item.studentId || row[0] || ''),
@@ -735,7 +823,8 @@ function doGet(e) {
           hskMockResults: parsedHskMock,
           hskPatternStats: parsedHskPattern,
           unlockedAccess: parsedAccess,
-          boundDeviceId: parsedBoundDevice
+          boundDeviceId: parsedBoundDevice,
+          boundDevices: parsedBoundDevices
         });
       }
     }

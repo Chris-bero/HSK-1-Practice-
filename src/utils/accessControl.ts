@@ -97,6 +97,128 @@ export function countUnlockedChapters(access: UnlockedAccess | undefined | null)
 
 const CLIENT_DEVICE_ID_KEY = STORAGE_KEYS.CLIENT_DEVICE_ID;
 
+export const MAX_BOUND_DEVICES = 2;
+
+/**
+ * Parses a stored `boundDeviceId` value (empty, single ID string, comma-separated string,
+ * or array of IDs) into a deduplicated array of non-empty device IDs.
+ */
+export function parseBoundDeviceIds(raw: unknown): string[] {
+  if (!raw) return [];
+
+  let candidates: unknown[] = [];
+  if (Array.isArray(raw)) {
+    candidates = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          candidates = parsed;
+        } else {
+          candidates = trimmed.split(/[,;\n]+/);
+        }
+      } catch {
+        candidates = trimmed.split(/[,;\n]+/);
+      }
+    } else {
+      candidates = trimmed.split(/[,;\n]+/);
+    }
+  } else {
+    candidates = [String(raw)];
+  }
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of candidates) {
+    const clean = String(item ?? '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+/**
+ * Serializes bound device IDs into a compact, backward-compatible string:
+ * 0 devices -> "", 1 device -> "DEV-AAA", 2 devices -> "DEV-AAA,DEV-BBB".
+ */
+export function serializeBoundDeviceIds(deviceIds: string[]): string {
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const id of deviceIds) {
+    const clean = String(id ?? '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      normalized.push(clean);
+    }
+  }
+  return normalized.join(',');
+}
+
+export interface DeviceBindingEvaluation {
+  allowed: boolean;
+  needsBind: boolean;
+  boundDevices: string[];
+  nextBoundDevices: string[];
+  nextBoundString: string;
+}
+
+/**
+ * Evaluates whether `clientDeviceId` is allowed to access an account whose stored
+ * `boundDeviceId` may contain 0..MAX_BOUND_DEVICES bound device IDs.
+ */
+export function evaluateDeviceBinding(
+  rawBound: unknown,
+  clientDeviceId: string,
+  maxDevices = MAX_BOUND_DEVICES
+): DeviceBindingEvaluation {
+  const boundDevices = parseBoundDeviceIds(rawBound);
+  const cleanClient = clientDeviceId.trim();
+
+  if (!cleanClient) {
+    return {
+      allowed: true,
+      needsBind: false,
+      boundDevices,
+      nextBoundDevices: boundDevices,
+      nextBoundString: serializeBoundDeviceIds(boundDevices),
+    };
+  }
+
+  if (boundDevices.includes(cleanClient)) {
+    return {
+      allowed: true,
+      needsBind: false,
+      boundDevices,
+      nextBoundDevices: boundDevices,
+      nextBoundString: serializeBoundDeviceIds(boundDevices),
+    };
+  }
+
+  if (boundDevices.length < maxDevices) {
+    const nextBoundDevices = [...boundDevices, cleanClient];
+    return {
+      allowed: true,
+      needsBind: true,
+      boundDevices,
+      nextBoundDevices,
+      nextBoundString: serializeBoundDeviceIds(nextBoundDevices),
+    };
+  }
+
+  return {
+    allowed: false,
+    needsBind: false,
+    boundDevices,
+    nextBoundDevices: boundDevices,
+    nextBoundString: serializeBoundDeviceIds(boundDevices),
+  };
+}
+
 export function getOrCreateClientDeviceId(): string {
   if (typeof window === 'undefined') return 'DEV-SSR';
   try {

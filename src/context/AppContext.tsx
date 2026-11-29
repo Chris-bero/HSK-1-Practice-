@@ -36,7 +36,11 @@ import {
   UnlockedAccess,
 } from '../types';
 import { STORAGE_KEYS as APP_STORAGE_KEYS } from '../config/appConfig';
-import { getOrCreateClientDeviceId, parseUnlockedAccess } from '../utils/accessControl';
+import {
+  evaluateDeviceBinding,
+  getOrCreateClientDeviceId,
+  parseUnlockedAccess,
+} from '../utils/accessControl';
 
 type ThemeMode = 'light' | 'dark';
 
@@ -541,7 +545,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!latestSession) return null;
 
     const clientDeviceId = getOrCreateClientDeviceId();
-    if (latestSession.boundDeviceId && latestSession.boundDeviceId !== clientDeviceId) {
+    const bindingCheck = evaluateDeviceBinding(latestSession.boundDeviceId, clientDeviceId);
+    if (!bindingCheck.allowed) {
       setCurrentStudent(null);
       setProgress(null);
       try {
@@ -552,16 +557,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return null;
     }
 
-    if (!latestSession.boundDeviceId) {
+    if (bindingCheck.needsBind) {
       void bindStudentDeviceInSheet(currentStudent, clientDeviceId);
     }
 
     const latestAccess = latestSession.unlockedAccess;
+    const nextBound = bindingCheck.nextBoundString;
     setCurrentStudent((prev) => {
       if (!prev) return prev;
       const prevJson = JSON.stringify(parseUnlockedAccess(prev.unlockedAccess));
       const nextJson = JSON.stringify(latestAccess);
-      const nextBound = latestSession.boundDeviceId || clientDeviceId;
       if (prevJson === nextJson && prev.boundDeviceId === nextBound) return prev;
       const updatedStudent: Student = {
         ...prev,
@@ -588,7 +593,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     fetchStudentSessionFromSheet(currentStudent).then((latestSession) => {
       if (!active || !latestSession) return;
 
-      if (latestSession.boundDeviceId && latestSession.boundDeviceId !== clientDeviceId) {
+      const bindingCheck = evaluateDeviceBinding(latestSession.boundDeviceId, clientDeviceId);
+      if (!bindingCheck.allowed) {
         setCurrentStudent(null);
         setProgress(null);
         try {
@@ -599,12 +605,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (!latestSession.boundDeviceId) {
+      if (bindingCheck.needsBind) {
         void bindStudentDeviceInSheet(currentStudent, clientDeviceId);
       }
 
       const latestAccess = latestSession.unlockedAccess;
-      const nextBound = latestSession.boundDeviceId || clientDeviceId;
+      const nextBound = bindingCheck.nextBoundString;
 
       setCurrentStudent((prev) => {
         if (!prev || prev.id !== currentStudent.id) return prev;

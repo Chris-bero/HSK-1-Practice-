@@ -26,7 +26,14 @@ import {
   TeacherBroadcast,
   UnlockedAccess,
 } from '../types';
-import { getOrCreateClientDeviceId, parseUnlockedAccess } from '../utils/accessControl';
+import {
+  evaluateDeviceBinding,
+  getOrCreateClientDeviceId,
+  MAX_BOUND_DEVICES,
+  parseBoundDeviceIds,
+  parseUnlockedAccess,
+  serializeBoundDeviceIds,
+} from '../utils/accessControl';
 
 export { GOOGLE_SCRIPT_WEB_APP_URL };
 
@@ -107,7 +114,7 @@ function registerDynamicStudentInMemory(student: Student): void {
 }
 
 export const DEVICE_LOCKED_WARNING =
-  'This access code is already linked to another device and cannot be used on multiple devices. Please contact your instructor if you switched devices.';
+  `This access code has reached the maximum limit of ${MAX_BOUND_DEVICES} bound devices. Please contact your instructor to reset your device bindings if you switched devices.`;
 export const DEVICE_LOCKED_WARNING_AR = DEVICE_LOCKED_WARNING;
 
 export type StudentVerificationResult =
@@ -123,6 +130,8 @@ export interface StudentSheetSessionState {
 function updateLocalStudentBoundDevice(studentId: string, studentCode: string, deviceId: string): void {
   const normId = normalizeCredential(studentId);
   const compactCode = normalizeCodeCompact(studentCode);
+  const cleanDeviceId = deviceId.trim();
+  if (!cleanDeviceId) return;
   try {
     const raw = localStorage.getItem(LOCAL_REGISTERED_STUDENTS_KEY);
     if (!raw) return;
@@ -133,8 +142,11 @@ function updateLocalStudentBoundDevice(studentId: string, studentCode: string, d
       const itemId = normalizeCredential(String(item.studentId ?? item.id ?? ''));
       const itemCode = normalizeCodeCompact(String(item.studentCode ?? item.code ?? ''));
       if ((normId && itemId === normId) || (compactCode && itemCode === compactCode)) {
-        item.boundDeviceId = deviceId;
-        changed = true;
+        const evaluation = evaluateDeviceBinding(item.boundDeviceId, cleanDeviceId);
+        if (evaluation.allowed) {
+          item.boundDeviceId = evaluation.nextBoundString;
+          changed = true;
+        }
       }
     }
     if (changed) {
@@ -149,9 +161,11 @@ export async function bindStudentDeviceInSheet(
   student: Pick<Student, 'id' | 'name' | 'code'>,
   deviceId: string
 ): Promise<void> {
-  updateLocalStudentBoundDevice(student.id, student.code, deviceId);
+  const cleanDeviceId = deviceId.trim();
+  if (!cleanDeviceId) return;
+  updateLocalStudentBoundDevice(student.id, student.code, cleanDeviceId);
   const endpoint = getConfiguredSheetsUrl();
-  if (!endpoint || !deviceId.trim()) return;
+  if (!endpoint) return;
 
   try {
     await fetch(endpoint, {
@@ -165,7 +179,8 @@ export async function bindStudentDeviceInSheet(
         studentId: student.id,
         studentName: student.name,
         studentCode: student.code,
-        boundDeviceId: deviceId,
+        deviceId: cleanDeviceId,
+        boundDeviceId: cleanDeviceId,
       }),
     });
   } catch {
@@ -211,7 +226,7 @@ function findLocallyRegisteredStudent(name: string, code: string): Student | nul
           name: sName,
           code: sCode,
           unlockedAccess: parseUnlockedAccess(item.unlockedAccess),
-          boundDeviceId: String(item.boundDeviceId ?? '').trim(),
+          boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId)),
         };
         registerDynamicStudentInMemory(matched);
         return matched;
@@ -249,7 +264,7 @@ function findLocalSessionOverride(
       if ((normId && itemId === normId) || (compactCode && itemCode === compactCode)) {
         return {
           unlockedAccess: parseUnlockedAccess(item.unlockedAccess),
-          boundDeviceId: String(item.boundDeviceId ?? '').trim(),
+          boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId)),
         };
       }
     }
@@ -260,10 +275,10 @@ function findLocalSessionOverride(
 }
 
 /**
- * Dynamically verifies student credentials via Google Sheets (GET) with single-device lock:
- * - If boundDeviceId is empty, binds the current device automatically via `action: 'bindDevice'`.
- * - If bound to the current device, grants login.
- * - If bound to a different device, blocks login with a clear warning.
+ * Dynamically verifies student credentials via Google Sheets (GET) with up to 2 bound devices:
+ * - If this device is already in the student's bound list, grants login.
+ * - If fewer than 2 devices are bound and this device is new, appends & binds it via `action: 'bindDevice'`.
+ * - If 2 distinct devices are already bound and a 3rd device attempts login, blocks login with a clear warning.
  */
 export async function verifyStudentFromSheet(
   name: string,
@@ -317,9 +332,9 @@ export async function verifyStudentFromSheet(
             normalizeCodeCompact(rowCode) === compactInputCode;
 
           if (nameMatches && codeMatches) {
-            const existingBoundDevice = String(row.boundDeviceId ?? '').trim();
+            const bindingCheck = evaluateDeviceBinding(row.boundDeviceId, clientDeviceId);
 
-            if (existingBoundDevice && existingBoundDevice !== clientDeviceId) {
+            if (!bindingCheck.allowed) {
               return {
                 status: 'device_locked',
                 message: DEVICE_LOCKED_WARNING_AR,
@@ -331,10 +346,10 @@ export async function verifyStudentFromSheet(
               name: rowName || name.trim().replace(/\s+/g, ' '),
               code: rowCode,
               unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-              boundDeviceId: existingBoundDevice || clientDeviceId,
+              boundDeviceId: bindingCheck.nextBoundString,
             };
 
-            if (!existingBoundDevice) {
+            if (bindingCheck.needsBind) {
               void bindStudentDeviceInSheet(matched, clientDeviceId);
             }
 
@@ -350,8 +365,8 @@ export async function verifyStudentFromSheet(
 
   const localDynamic = findLocallyRegisteredStudent(name, code);
   if (localDynamic) {
-    const existingLocalDevice = String(localDynamic.boundDeviceId ?? '').trim();
-    if (existingLocalDevice && existingLocalDevice !== clientDeviceId) {
+    const localBindingCheck = evaluateDeviceBinding(localDynamic.boundDeviceId, clientDeviceId);
+    if (!localBindingCheck.allowed) {
       return {
         status: 'device_locked',
         message: DEVICE_LOCKED_WARNING_AR,
@@ -359,9 +374,9 @@ export async function verifyStudentFromSheet(
     }
     const boundStudent: Student = {
       ...localDynamic,
-      boundDeviceId: existingLocalDevice || clientDeviceId,
+      boundDeviceId: localBindingCheck.nextBoundString,
     };
-    if (!existingLocalDevice) {
+    if (localBindingCheck.needsBind) {
       void bindStudentDeviceInSheet(boundStudent, clientDeviceId);
     }
     return { status: 'ok', student: boundStudent };
@@ -423,7 +438,7 @@ export async function fetchStudentSessionFromSheet(
           ) {
             return {
               unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-              boundDeviceId: String(row.boundDeviceId ?? '').trim(),
+              boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(row.boundDeviceId)),
             };
           }
         }
