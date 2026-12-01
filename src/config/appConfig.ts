@@ -37,6 +37,14 @@ export const GOOGLE_SCRIPT_WEB_APP_URL: string = (
 
 export const STORAGE_PREFIX = 'hsk1_en_' as const;
 
+export const COURSE_CONFIG = {
+  courseCodePrefix: 'HSK',
+  totalChapters: 15,
+  initialAllowedChapters: [1] as readonly number[],
+  maxBoundDevices: 2,
+  defaultSelfRegistrationEnabled: true,
+} as const;
+
 export const STORAGE_KEYS = {
   ACTIVE_STUDENT: `${STORAGE_PREFIX}active_student_v1`,
   THEME: `${STORAGE_PREFIX}theme_v1`,
@@ -47,6 +55,7 @@ export const STORAGE_KEYS = {
   TEACHER_SHEETS_URL: `${STORAGE_PREFIX}teacher_sheets_url_v1`,
   REGISTERED_STUDENTS: `${STORAGE_PREFIX}registered_students_v1`,
   TEACHER_BROADCAST: `${STORAGE_PREFIX}teacher_broadcast_v1`,
+  PORTAL_SETTINGS: `${STORAGE_PREFIX}portal_settings_v1`,
   CLIENT_DEVICE_ID: `${STORAGE_PREFIX}client_device_id_v1`,
   DISMISSED_BROADCASTS: `${STORAGE_PREFIX}dismissed_broadcasts_v1`,
   SPEED_MATCH_BEST_PREFIX: `${STORAGE_PREFIX}speed_best_v1_`,

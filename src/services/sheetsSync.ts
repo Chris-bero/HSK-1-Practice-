@@ -11,7 +11,7 @@ Google Apps Script Web App Setup (see root Code.gs for full backend script)
 ================================================================================
 */
 
-import { GOOGLE_SCRIPT_WEB_APP_URL, STORAGE_KEYS } from '../config/appConfig';
+import { COURSE_CONFIG, GOOGLE_SCRIPT_WEB_APP_URL, STORAGE_KEYS } from '../config/appConfig';
 import { ALLOWED_STUDENTS, authenticateStudent } from '../data/students';
 import {
   AnalyticsExamLogEntry,
@@ -27,12 +27,14 @@ import {
   UnlockedAccess,
 } from '../types';
 import {
+  createDefaultFreeTrialAccess,
   evaluateDeviceBinding,
   getOrCreateClientDeviceId,
   MAX_BOUND_DEVICES,
   parseBoundDeviceIds,
   parseUnlockedAccess,
   serializeBoundDeviceIds,
+  validateStudentRegistration,
 } from '../utils/accessControl';
 
 export { GOOGLE_SCRIPT_WEB_APP_URL };
@@ -41,9 +43,10 @@ const LOCAL_SYNC_BACKUP_KEY = STORAGE_KEYS.SHEETS_SYNC_BACKUP;
 const STUDENT_PROGRESS_PREFIX = STORAGE_KEYS.PROGRESS_PREFIX;
 export const TEACHER_URL_STORAGE_KEY = STORAGE_KEYS.TEACHER_SHEETS_URL;
 const LOCAL_REGISTERED_STUDENTS_KEY = STORAGE_KEYS.REGISTERED_STUDENTS;
+const PORTAL_SETTINGS_LOCAL_KEY = STORAGE_KEYS.PORTAL_SETTINGS;
 const ANALYTICS_RETRY_QUEUE_KEY = STORAGE_KEYS.ANALYTICS_RETRY_QUEUE;
 const MAX_RETRY_QUEUE_ITEMS = 150;
-const TOTAL_CHAPTERS = 15;
+const TOTAL_CHAPTERS = COURSE_CONFIG.totalChapters;
 
 // Automatically sync the configured Web App URL into localStorage for alignment with the Teacher Dashboard
 if (typeof window !== 'undefined' && GOOGLE_SCRIPT_WEB_APP_URL.trim()) {
@@ -125,6 +128,354 @@ export type StudentVerificationResult =
 export interface StudentSheetSessionState {
   unlockedAccess: UnlockedAccess;
   boundDeviceId: string;
+}
+
+export interface PortalSettings {
+  selfRegistrationEnabled: boolean;
+  updatedAt?: string;
+}
+
+export type StudentRegistrationResult =
+  | { status: 'ok'; student: Student; syncedRemotely: boolean }
+  | { status: 'duplicate'; message: string }
+  | { status: 'disabled'; message: string }
+  | { status: 'invalid'; message: string }
+  | { status: 'error'; message: string };
+
+export function loadLocalPortalSettings(): PortalSettings {
+  try {
+    const raw = localStorage.getItem(PORTAL_SETTINGS_LOCAL_KEY);
+    if (!raw) {
+      return { selfRegistrationEnabled: COURSE_CONFIG.defaultSelfRegistrationEnabled };
+    }
+    const parsed = JSON.parse(raw) as Partial<PortalSettings> | null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        selfRegistrationEnabled:
+          typeof parsed.selfRegistrationEnabled === 'boolean'
+            ? parsed.selfRegistrationEnabled
+            : COURSE_CONFIG.defaultSelfRegistrationEnabled,
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
+      };
+    }
+  } catch {
+    // Fallback to default
+  }
+  return { selfRegistrationEnabled: COURSE_CONFIG.defaultSelfRegistrationEnabled };
+}
+
+function saveLocalPortalSettings(settings: PortalSettings): void {
+  try {
+    localStorage.setItem(PORTAL_SETTINGS_LOCAL_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export async function fetchPortalSettingsFromSheet(): Promise<PortalSettings> {
+  const endpoint = getConfiguredSheetsUrl();
+  if (endpoint) {
+    try {
+      const separator = endpoint.includes('?') ? '&' : '?';
+      const response = await fetch(`${endpoint}${separator}action=getPortalSettings`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (response.ok) {
+        const data: unknown = await response.json();
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          const payload = data as Record<string, unknown>;
+          const rawSettings =
+            payload.portalSettings && typeof payload.portalSettings === 'object'
+              ? (payload.portalSettings as Record<string, unknown>)
+              : typeof payload.selfRegistrationEnabled === 'boolean'
+                ? payload
+                : null;
+          if (rawSettings) {
+            const normalized: PortalSettings = {
+              selfRegistrationEnabled: rawSettings.selfRegistrationEnabled !== false,
+              updatedAt:
+                typeof rawSettings.updatedAt === 'string' ? rawSettings.updatedAt : undefined,
+            };
+            saveLocalPortalSettings(normalized);
+            return normalized;
+          }
+        }
+      }
+    } catch {
+      // Fall back to local cache
+    }
+  }
+
+  return loadLocalPortalSettings();
+}
+
+function saveStudentToLocalRegistry(student: Student): void {
+  try {
+    const raw = localStorage.getItem(LOCAL_REGISTERED_STUDENTS_KEY);
+    const list: Array<Record<string, unknown>> = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+    const safeList = Array.isArray(list) ? list : [];
+    const compactCode = normalizeCodeCompact(student.code);
+    const nextRecord = {
+      studentId: student.id,
+      studentName: student.name,
+      studentCode: student.code,
+      totalSolved: 0,
+      correctCount: 0,
+      wrongCount: 0,
+      accuracyPercent: 0,
+      activeMinutes: 0,
+      overallProgressPercent: 0,
+      lastActive: new Date().toISOString(),
+      chaptersBreakdown: [],
+      unlockedAccess: parseUnlockedAccess(student.unlockedAccess),
+      boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(student.boundDeviceId)),
+    };
+    const existingIdx = safeList.findIndex(
+      (item) =>
+        normalizeCodeCompact(String(item.studentCode ?? item.code ?? '')) === compactCode
+    );
+    if (existingIdx === -1) {
+      safeList.unshift(nextRecord);
+    } else {
+      safeList[existingIdx] = { ...safeList[existingIdx], ...nextRecord };
+    }
+    localStorage.setItem(LOCAL_REGISTERED_STUDENTS_KEY, JSON.stringify(safeList));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function hasLocalDuplicateCode(code: string): boolean {
+  const compact = normalizeCodeCompact(code);
+  if (!compact) return false;
+  if (ALLOWED_STUDENTS.some((s) => normalizeCodeCompact(s.code) === compact)) {
+    return true;
+  }
+  try {
+    const raw = localStorage.getItem(LOCAL_REGISTERED_STUDENTS_KEY);
+    if (!raw) return false;
+    const list = JSON.parse(raw) as Array<Record<string, unknown>>;
+    if (!Array.isArray(list)) return false;
+    return list.some(
+      (item) =>
+        normalizeCodeCompact(String(item.studentCode ?? item.code ?? '')) === compact ||
+        normalizeCodeCompact(String(item.studentId ?? item.id ?? '')) === compact
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Self-service student registration:
+ * - Validates full name and chosen/generated access code.
+ * - Verifies self-registration is enabled and checks case-insensitive duplicate codes
+ *   against Google Sheets and local registry.
+ * - Creates a new student row with initial chapters from COURSE_CONFIG and binds
+ *   the current device ID (preserving the 2-device maximum rule).
+ */
+export async function registerStudentSelfService(
+  rawName: string,
+  rawCode: string
+): Promise<StudentRegistrationResult> {
+  const validation = validateStudentRegistration(rawName, rawCode);
+  if (!validation.ok) {
+    return { status: 'invalid', message: validation.error };
+  }
+
+  const { name, code } = validation;
+  const compactCode = normalizeCodeCompact(code);
+  const clientDeviceId = getOrCreateClientDeviceId();
+  const initialAccess = createDefaultFreeTrialAccess();
+  const endpoint = getConfiguredSheetsUrl();
+
+  // Check local portal setting first if offline
+  const localSettings = loadLocalPortalSettings();
+  if (!endpoint && !localSettings.selfRegistrationEnabled) {
+    return {
+      status: 'disabled',
+      message: 'Self-registration is currently disabled by your instructor.',
+    };
+  }
+
+  // Pre-check Google Sheets (GET) for both portalSettings and existing duplicate codes
+  if (endpoint) {
+    try {
+      const response = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+      if (response.ok) {
+        const data: unknown = await response.json();
+        if (data && typeof data === 'object' && !Array.isArray(data)) {
+          const payload = data as Record<string, unknown>;
+          if (payload.portalSettings && typeof payload.portalSettings === 'object') {
+            const ps = payload.portalSettings as Record<string, unknown>;
+            const enabled = ps.selfRegistrationEnabled !== false;
+            saveLocalPortalSettings({
+              selfRegistrationEnabled: enabled,
+              updatedAt: typeof ps.updatedAt === 'string' ? ps.updatedAt : undefined,
+            });
+            if (!enabled) {
+              return {
+                status: 'disabled',
+                message: 'Self-registration is currently disabled by your instructor.',
+              };
+            }
+          }
+        }
+
+        const rows = Array.isArray(data)
+          ? data
+          : data &&
+              typeof data === 'object' &&
+              'students' in data &&
+              Array.isArray((data as { students?: unknown }).students)
+            ? (data as { students: unknown[] }).students
+            : data &&
+                typeof data === 'object' &&
+                'rows' in data &&
+                Array.isArray((data as { rows?: unknown }).rows)
+              ? (data as { rows: unknown[] }).rows
+              : [];
+
+        for (const rawRow of rows) {
+          if (!rawRow || typeof rawRow !== 'object') continue;
+          const row = rawRow as Record<string, unknown>;
+          const rowCode = normalizeCodeCompact(String(row.studentCode ?? row.code ?? ''));
+          const rowId = normalizeCodeCompact(String(row.studentId ?? row.id ?? ''));
+          if (rowCode === compactCode || rowId === compactCode) {
+            return {
+              status: 'duplicate',
+              message: 'Code already taken, please choose another.',
+            };
+          }
+        }
+      }
+    } catch {
+      // Continue with local duplicate check and remote POST attempt below
+    }
+  }
+
+  if (hasLocalDuplicateCode(code)) {
+    return {
+      status: 'duplicate',
+      message: 'Code already taken, please choose another.',
+    };
+  }
+
+  let syncedRemotely = false;
+  let resolvedAccess: UnlockedAccess = initialAccess;
+  let resolvedBoundDeviceId = clientDeviceId;
+
+  if (endpoint) {
+    const postBody = JSON.stringify({
+      action: 'registerStudent',
+      selfRegister: true,
+      studentId: code,
+      studentName: name,
+      studentCode: code,
+      unlockedAccess: initialAccess,
+      allowedChapters: initialAccess.chapters,
+      boundDeviceId: clientDeviceId,
+      deviceId: clientDeviceId,
+    });
+
+    try {
+      // Use CORS-simple text/plain POST first so we can read authoritative Apps Script JSON errors
+      const postRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: postBody,
+      });
+
+      if (postRes.ok) {
+        try {
+          const resultData = (await postRes.json()) as Record<string, unknown>;
+          if (resultData.disabled === true) {
+            saveLocalPortalSettings({ selfRegistrationEnabled: false });
+            return {
+              status: 'disabled',
+              message:
+                typeof resultData.error === 'string' && resultData.error.trim()
+                  ? resultData.error
+                  : 'Self-registration is currently disabled by your instructor.',
+            };
+          }
+          if (resultData.duplicate === true || resultData.alreadyExists === true) {
+            return {
+              status: 'duplicate',
+              message:
+                typeof resultData.error === 'string' && resultData.error.trim()
+                  ? resultData.error
+                  : 'Code already taken, please choose another.',
+            };
+          }
+          if (resultData.invalid === true) {
+            return {
+              status: 'invalid',
+              message:
+                typeof resultData.error === 'string' && resultData.error.trim()
+                  ? resultData.error
+                  : 'Please check your name and access code format.',
+            };
+          }
+          if (resultData.ok === false) {
+            return {
+              status: 'error',
+              message:
+                typeof resultData.error === 'string' && resultData.error.trim()
+                  ? resultData.error
+                  : 'Could not complete registration. Please try again.',
+            };
+          }
+          if (resultData.student && typeof resultData.student === 'object') {
+            const serverStudent = resultData.student as Record<string, unknown>;
+            if (serverStudent.unlockedAccess) {
+              resolvedAccess = parseUnlockedAccess(serverStudent.unlockedAccess);
+            }
+            if (serverStudent.boundDeviceId) {
+              resolvedBoundDeviceId = serializeBoundDeviceIds(
+                parseBoundDeviceIds(serverStudent.boundDeviceId)
+              );
+            }
+          }
+          syncedRemotely = true;
+        } catch {
+          // Non-JSON 200 response still indicates POST completed
+          syncedRemotely = true;
+        }
+      }
+    } catch {
+      // Fallback to no-cors POST if cross-origin redirect response is opaque
+      try {
+        await fetch(endpoint, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: postBody,
+        });
+        syncedRemotely = true;
+      } catch {
+        syncedRemotely = false;
+      }
+    }
+  }
+
+  const createdStudent: Student = {
+    id: code,
+    name,
+    code,
+    unlockedAccess: resolvedAccess,
+    boundDeviceId: resolvedBoundDeviceId,
+  };
+
+  saveStudentToLocalRegistry(createdStudent);
+  registerDynamicStudentInMemory(createdStudent);
+
+  return {
+    status: 'ok',
+    student: createdStudent,
+    syncedRemotely,
+  };
 }
 
 function updateLocalStudentBoundDevice(studentId: string, studentCode: string, deviceId: string): void {

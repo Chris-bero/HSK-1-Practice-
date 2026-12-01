@@ -21,6 +21,8 @@
  */
 
 var BROADCAST_PROPERTY_KEY = 'TEACHER_BROADCAST_JSON';
+var PORTAL_SETTINGS_PROPERTY_KEY = 'PORTAL_SETTINGS_JSON';
+var DEFAULT_INITIAL_ALLOWED_CHAPTERS = [1];
 
 var STUDENTS_HEADERS = [
   'studentId',
@@ -129,6 +131,31 @@ function parseBoundDeviceIds_(raw) {
 function serializeBoundDeviceIds_(list) {
   var normalized = parseBoundDeviceIds_(list);
   return normalized.join(',');
+}
+
+function getPortalSettings_() {
+  var fallback = {
+    selfRegistrationEnabled: true,
+    updatedAt: ''
+  };
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(PORTAL_SETTINGS_PROPERTY_KEY);
+    if (!raw) return fallback;
+    var parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        selfRegistrationEnabled: parsed.selfRegistrationEnabled !== false,
+        updatedAt: String(parsed.updatedAt || '')
+      };
+    }
+  } catch (eSettings) {
+    // Return default settings
+  }
+  return fallback;
+}
+
+function normalizeCodeCompact_(codeVal) {
+  return String(codeVal || '').trim().replace(/\s+/g, '').toLowerCase();
 }
 
 /**
@@ -437,6 +464,21 @@ function doPost(e) {
       ).setMimeType(ContentService.MimeType.JSON);
     }
 
+    // 1a) Save/update global Portal Settings (e.g., public self-registration toggle)
+    if (data.action === 'setPortalSettings') {
+      var nextSettings = {
+        selfRegistrationEnabled: data.selfRegistrationEnabled !== false,
+        updatedAt: String(data.updatedAt || new Date().toISOString())
+      };
+      PropertiesService.getScriptProperties().setProperty(
+        PORTAL_SETTINGS_PROPERTY_KEY,
+        JSON.stringify(nextSettings)
+      );
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: true, portalSettings: nextSettings })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     // 1b) Dedicated granular analytics logging actions (does not alter Students sheet)
@@ -509,56 +551,161 @@ function doPost(e) {
     }
 
     var existingRows = sheet.getDataRange().getValues();
-    var defaultAccessStr = '{"chapters":[1],"intlMocks":[],"arabicMocks":[],"patterns":[]}';
+    var defaultAccessObj = {
+      chapters: DEFAULT_INITIAL_ALLOWED_CHAPTERS.slice(),
+      intlMocks: [],
+      arabicMocks: [],
+      patterns: []
+    };
+    var defaultAccessStr = JSON.stringify(defaultAccessObj);
 
     function findStudentRowNumber(idVal, codeVal) {
       var targetId = String(idVal || '').trim();
-      var targetCode = String(codeVal || '').trim().toLowerCase();
+      var targetIdCompact = normalizeCodeCompact_(idVal);
+      var targetCodeCompact = normalizeCodeCompact_(codeVal);
       for (var idx = 1; idx < existingRows.length; idx++) {
         var rId = String(existingRows[idx][0] || '').trim();
-        var rCode = String(existingRows[idx][2] || '').trim().toLowerCase();
-        if ((targetId && rId === targetId) || (targetCode && rCode === targetCode)) {
+        var rIdCompact = normalizeCodeCompact_(rId);
+        var rCodeCompact = normalizeCodeCompact_(existingRows[idx][2]);
+        if (
+          (targetId && rId === targetId) ||
+          (targetIdCompact && (rIdCompact === targetIdCompact || rCodeCompact === targetIdCompact)) ||
+          (targetCodeCompact && (rCodeCompact === targetCodeCompact || rIdCompact === targetCodeCompact))
+        ) {
           return idx + 1;
         }
       }
       return -1;
     }
 
-    // 2) Register a new student from the Teacher Dashboard
+    // 2) Register a new student (Teacher Dashboard OR Student Self-Registration)
     if (data.action === 'registerStudent') {
-      var newCode = String(data.studentCode || '').trim();
-      if (findStudentRowNumber(data.studentId, newCode) > 0) {
-        return ContentService.createTextOutput(JSON.stringify({ ok: true, alreadyExists: true }))
-          .setMimeType(ContentService.MimeType.JSON);
+      var isSelfRegister = Boolean(data.selfRegister);
+
+      if (isSelfRegister) {
+        var portalSettings = getPortalSettings_();
+        if (!portalSettings.selfRegistrationEnabled) {
+          return ContentService.createTextOutput(
+            JSON.stringify({
+              ok: false,
+              disabled: true,
+              error: 'Self-registration is currently disabled by your instructor.'
+            })
+          ).setMimeType(ContentService.MimeType.JSON);
+        }
       }
 
-      var initialAccessStr =
-        typeof data.unlockedAccess === 'string' && data.unlockedAccess.trim()
-          ? data.unlockedAccess
-          : data.unlockedAccess && typeof data.unlockedAccess === 'object'
-            ? JSON.stringify(data.unlockedAccess)
-            : defaultAccessStr;
+      var rawName = sanitizeCellText(data.studentName || data.name || '', 80);
+      var rawCode = String(data.studentCode || data.code || '').trim().replace(/\s+/g, '');
+      var normalizedCode = isSelfRegister ? rawCode.toUpperCase() : rawCode;
+      var newStudentId = String(data.studentId || normalizedCode || '').trim();
+
+      if (!rawName || rawName.length < 2) {
+        return ContentService.createTextOutput(
+          JSON.stringify({
+            ok: false,
+            invalid: true,
+            error: 'Please enter a valid student name (at least 2 characters).'
+          })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      if (!normalizedCode || normalizedCode.length < 4 || normalizedCode.length > 32) {
+        return ContentService.createTextOutput(
+          JSON.stringify({
+            ok: false,
+            invalid: true,
+            error: 'Access code must be between 4 and 32 characters.'
+          })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      if (isSelfRegister && !/^[A-Z0-9][A-Z0-9_-]{3,31}$/.test(normalizedCode)) {
+        return ContentService.createTextOutput(
+          JSON.stringify({
+            ok: false,
+            invalid: true,
+            error: 'Access code must start with a letter or number and contain only letters, numbers, hyphens, or underscores.'
+          })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      if (findStudentRowNumber(newStudentId, normalizedCode) > 0) {
+        return ContentService.createTextOutput(
+          JSON.stringify({
+            ok: false,
+            duplicate: true,
+            alreadyExists: true,
+            error: 'Code already taken, please choose another.'
+          })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+
+      // Self-registrations strictly receive default initial chapters to prevent privilege escalation
+      var initialAccessStr = defaultAccessStr;
+      if (!isSelfRegister) {
+        initialAccessStr =
+          typeof data.unlockedAccess === 'string' && data.unlockedAccess.trim()
+            ? data.unlockedAccess
+            : data.unlockedAccess && typeof data.unlockedAccess === 'object'
+              ? JSON.stringify(data.unlockedAccess)
+              : defaultAccessStr;
+      }
+
+      var initialDevices = parseBoundDeviceIds_(data.deviceId || data.boundDeviceId || '').slice(
+        0,
+        MAX_BOUND_DEVICES
+      );
+      var initialBoundStr = serializeBoundDeviceIds_(initialDevices);
+      var createdTs = new Date().toISOString();
 
       sheet.appendRow([
-        String(data.studentId || newCode || ''),
-        String(data.studentName || '').trim(),
-        newCode,
+        sanitizeCellText(newStudentId, 64),
+        rawName,
+        sanitizeCellText(normalizedCode, 64),
         0,
         0,
         0,
         0,
         0,
         0,
-        new Date().toISOString(),
+        createdTs,
         '[]',
         '[]',
         '{}',
         initialAccessStr,
-        ''
+        initialBoundStr
       ]);
 
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, registered: true }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return ContentService.createTextOutput(
+        JSON.stringify({
+          ok: true,
+          registered: true,
+          student: {
+            studentId: newStudentId,
+            studentName: rawName,
+            studentCode: normalizedCode,
+            lastActive: createdTs,
+            unlockedAccess: JSON.parse(initialAccessStr),
+            boundDeviceId: initialBoundStr,
+            boundDevices: initialDevices
+          }
+        })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
+    // 2b) Delete a student record from the Teacher Dashboard
+    if (data.action === 'deleteStudent') {
+      var delRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
+      if (delRowIndex > 1) {
+        sheet.deleteRow(delRowIndex);
+        return ContentService.createTextOutput(
+          JSON.stringify({ ok: true, deleted: true })
+        ).setMimeType(ContentService.MimeType.JSON);
+      }
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: false, notFound: true })
+      ).setMimeType(ContentService.MimeType.JSON);
     }
 
     // 3) Update granular access permissions (Column 14 only — untouched logic)
@@ -747,6 +894,13 @@ function doGet(e) {
       ).setMimeType(ContentService.MimeType.JSON);
     }
 
+    // Fetch global Portal Settings (including self-registration toggle) via ?action=getPortalSettings
+    if (e && e.parameter && e.parameter.action === 'getPortalSettings') {
+      return ContentService.createTextOutput(
+        JSON.stringify({ ok: true, portalSettings: getPortalSettings_() })
+      ).setMimeType(ContentService.MimeType.JSON);
+    }
+
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
     // Auto-create missing analytics tabs cleanly on first GET as well
@@ -834,14 +988,15 @@ function doGet(e) {
     var wrongLog = readAnalyticsTabObjects(ss, TAB_WRONG_LOG, WRONG_LOG_HEADERS);
 
     // Return backward-compatible envelope (`students` array read by existing frontend & dashboard,
-    // plus granular `results`, `exams`, and `wrongLog` arrays).
+    // plus granular `results`, `exams`, `wrongLog`, and `portalSettings`).
     return ContentService.createTextOutput(
       JSON.stringify({
         ok: true,
         students: students,
         results: results,
         exams: exams,
-        wrongLog: wrongLog
+        wrongLog: wrongLog,
+        portalSettings: getPortalSettings_()
       })
     ).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {

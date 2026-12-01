@@ -1,7 +1,7 @@
-import { STORAGE_KEYS } from '../config/appConfig';
+import { COURSE_CONFIG, STORAGE_KEYS } from '../config/appConfig';
 import { UnlockedAccess } from '../types';
 
-export const TOTAL_COURSE_CHAPTERS = 15;
+export const TOTAL_COURSE_CHAPTERS = COURSE_CONFIG.totalChapters;
 
 export const ALL_CHAPTER_IDS: number[] = Array.from(
   { length: TOTAL_COURSE_CHAPTERS },
@@ -9,7 +9,7 @@ export const ALL_CHAPTER_IDS: number[] = Array.from(
 );
 
 export const DEFAULT_FREE_TRIAL_ACCESS: UnlockedAccess = {
-  chapters: [1],
+  chapters: [...COURSE_CONFIG.initialAllowedChapters],
   intlMocks: [],
   arabicMocks: [],
   patterns: [],
@@ -17,7 +17,7 @@ export const DEFAULT_FREE_TRIAL_ACCESS: UnlockedAccess = {
 
 export function createDefaultFreeTrialAccess(): UnlockedAccess {
   return {
-    chapters: [1],
+    chapters: [...COURSE_CONFIG.initialAllowedChapters],
     intlMocks: [],
     arabicMocks: [],
     patterns: [],
@@ -97,7 +97,71 @@ export function countUnlockedChapters(access: UnlockedAccess | undefined | null)
 
 const CLIENT_DEVICE_ID_KEY = STORAGE_KEYS.CLIENT_DEVICE_ID;
 
-export const MAX_BOUND_DEVICES = 2;
+export const MAX_BOUND_DEVICES = COURSE_CONFIG.maxBoundDevices;
+
+export const ACCESS_CODE_MIN_LENGTH = 4;
+export const ACCESS_CODE_MAX_LENGTH = 32;
+const ACCESS_CODE_PATTERN = /^[A-Z0-9][A-Z0-9_-]{3,31}$/;
+
+export function normalizeStudentName(raw: string): string {
+  return raw.replace(/[\r\n\t]+/g, ' ').trim().replace(/\s+/g, ' ');
+}
+
+export function normalizeAccessCode(raw: string): string {
+  return raw.trim().replace(/\s+/g, '').toUpperCase();
+}
+
+export function validateStudentRegistration(
+  rawName: string,
+  rawCode: string
+): { ok: true; name: string; code: string } | { ok: false; error: string } {
+  const name = normalizeStudentName(rawName);
+  const code = normalizeAccessCode(rawCode);
+
+  if (name.length < 2) {
+    return { ok: false, error: 'Please enter your full name (at least 2 characters).' };
+  }
+  if (name.length > 80) {
+    return { ok: false, error: 'Student name must be 80 characters or fewer.' };
+  }
+  if (/^[=+\-@]/.test(name)) {
+    return { ok: false, error: 'Student name must start with a letter or number.' };
+  }
+
+  if (code.length < ACCESS_CODE_MIN_LENGTH || code.length > ACCESS_CODE_MAX_LENGTH) {
+    return {
+      ok: false,
+      error: `Access code must be between ${ACCESS_CODE_MIN_LENGTH} and ${ACCESS_CODE_MAX_LENGTH} characters.`,
+    };
+  }
+  if (!ACCESS_CODE_PATTERN.test(code)) {
+    return {
+      ok: false,
+      error:
+        'Access code must start with a letter or number and use only letters, numbers, hyphens (-), or underscores (_).',
+    };
+  }
+
+  return { ok: true, name, code };
+}
+
+export function generateFriendlyAccessCode(prefix = COURSE_CONFIG.courseCodePrefix): string {
+  const cleanPrefix = prefix.replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'HSK';
+  let num = 0;
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      crypto.getRandomValues(buf);
+      num = 1000 + (buf[0] % 9000);
+    }
+  } catch {
+    // Fallback below
+  }
+  if (num < 1000 || num > 9999) {
+    num = 1000 + Math.floor(Math.random() * 9000);
+  }
+  return `${cleanPrefix}-${num}`;
+}
 
 /**
  * Parses a stored `boundDeviceId` value (empty, single ID string, comma-separated string,

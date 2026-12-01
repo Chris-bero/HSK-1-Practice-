@@ -1427,6 +1427,121 @@
         white-space: nowrap;
       }
 
+      /* Self-Registration Toggle Bar & Danger Zone */
+      .self-reg-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 20px;
+        border-bottom: 1px solid var(--border);
+        background-color: var(--canvas);
+      }
+
+      .self-reg-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+      }
+
+      .self-reg-title {
+        font-size: 13px;
+        font-weight: 800;
+        color: var(--ink);
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .self-reg-sub {
+        font-size: 12px;
+        color: var(--ink-muted);
+      }
+
+      .switch-control {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        user-select: none;
+        font-size: 12.5px;
+        font-weight: 800;
+        color: var(--ink);
+        flex-shrink: 0;
+      }
+
+      .switch-control input[type='checkbox'] {
+        position: relative;
+        appearance: none;
+        -webkit-appearance: none;
+        width: 42px;
+        height: 24px;
+        border-radius: 999px;
+        background-color: var(--border-strong);
+        cursor: pointer;
+        transition: background-color 160ms ease;
+        flex-shrink: 0;
+      }
+
+      .switch-control input[type='checkbox']::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background-color: #FFFFFF;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+        transition: transform 160ms ease;
+      }
+
+      .switch-control input[type='checkbox']:checked {
+        background-color: var(--jade);
+      }
+
+      .switch-control input[type='checkbox']:checked::after {
+        transform: translateX(18px);
+      }
+
+      .danger-zone-box {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--crimson-border);
+        background-color: var(--crimson-soft);
+      }
+
+      .danger-zone-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .delete-confirm-bar {
+        display: none;
+        width: 100%;
+        margin-top: 8px;
+        padding-top: 10px;
+        border-top: 1px dashed var(--crimson-border);
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .delete-confirm-bar.open {
+        display: flex;
+      }
+
       /* Toast Notifications */
       .toast-stack {
         position: fixed;
@@ -2354,6 +2469,23 @@
                 </button>
               </div>
 
+              <!-- Public Self-Registration Toggle Bar -->
+              <div class="self-reg-bar">
+                <div class="self-reg-info">
+                  <div class="self-reg-title">
+                    <span>Public Student Self-Registration</span>
+                    <span id="selfRegStatusBadge" class="tone-jade">Enabled</span>
+                  </div>
+                  <span class="self-reg-sub">
+                    When enabled, new students can register themselves and pick an access code on the login screen (starts with Chapter 1 &amp; binds their device).
+                  </span>
+                </div>
+                <label class="switch-control" for="selfRegToggleAccess">
+                  <input id="selfRegToggleAccess" type="checkbox" checked />
+                  <span id="selfRegToggleAccessLabel">Open</span>
+                </label>
+              </div>
+
               <!-- Inline New Student Registration Drawer -->
               <div id="registerDrawer" class="register-drawer">
                 <form id="registerStudentForm" class="register-form" novalidate>
@@ -2581,6 +2713,43 @@
               </button>
             </div>
           </div>
+
+          <!-- 4. Account Deactivation & Deletion -->
+          <div>
+            <h3 class="access-section-title">
+              <span>4. Account Status &amp; Removal</span>
+            </h3>
+            <div class="danger-zone-box">
+              <div style="flex:1;min-width:200px">
+                <div style="font-size:13px;font-weight:800;color:var(--crimson)">
+                  Deactivate or Delete Student Account
+                </div>
+                <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px">
+                  Deactivating locks all chapters and clears device bindings while keeping analytics. Deleting removes the student row from Google Sheets.
+                </div>
+              </div>
+              <div class="danger-zone-actions">
+                <button type="button" id="deactivateStudentBtn" class="btn btn-sm">
+                  Deactivate (Lock All)
+                </button>
+                <button type="button" id="deleteStudentBtn" class="btn btn-sm btn-danger-outline">
+                  Delete Student
+                </button>
+              </div>
+
+              <div id="deleteConfirmBar" class="delete-confirm-bar">
+                <span style="font-size:12.5px;font-weight:700;color:var(--crimson)">
+                  Permanently delete <strong id="deleteConfirmName">—</strong> from the student roster?
+                </span>
+                <div class="danger-zone-actions">
+                  <button type="button" id="cancelDeleteStudentBtn" class="btn btn-sm">Cancel</button>
+                  <button type="button" id="confirmDeleteStudentBtn" class="btn btn-sm btn-danger-outline">
+                    Confirm Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="modal-footer">
@@ -2758,6 +2927,22 @@
               The default URL matches the student portal configuration (src/config/appConfig.ts). Update it to point to your new English Google Sheet deployment anytime.
             </p>
           </div>
+
+          <div style="padding:12px 14px;border-radius:var(--radius-md);border:1px solid var(--border);background-color:var(--canvas);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div style="flex:1;min-width:200px">
+              <div style="font-size:13px;font-weight:800;color:var(--ink)">
+                Allow Public Student Self-Registration
+              </div>
+              <div style="font-size:12px;color:var(--ink-muted);margin-top:2px">
+                Toggle whether students can create their own accounts and access codes from the login page.
+              </div>
+            </div>
+            <label class="switch-control" for="selfRegToggleSettings">
+              <input id="selfRegToggleSettings" type="checkbox" checked />
+              <span id="selfRegToggleSettingsLabel">Enabled</span>
+            </label>
+          </div>
+
           <div style="display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap">
             <button type="button" id="resetDefaultUrlBtn" class="btn">Restore Default URL</button>
             <button type="submit" class="btn btn-primary">Save &amp; Refresh Data</button>
@@ -2780,6 +2965,7 @@
         var STORAGE_URL_KEY = 'hsk1_en_teacher_sheets_url_v1';
         var STORAGE_THEME_KEY = 'hsk1_en_teacher_theme_v1';
         var LOCAL_REGISTERED_STUDENTS_KEY = 'hsk1_en_registered_students_v1';
+        var PORTAL_SETTINGS_LOCAL_KEY = 'hsk1_en_portal_settings_v1';
         var MAX_BOUND_DEVICES = 2;
 
         function parseBoundDeviceIds(raw) {
@@ -3137,6 +3323,17 @@
         var elAccessDeviceStatusText = document.getElementById('accessDeviceStatusText');
         var elAccessDeviceList = document.getElementById('accessDeviceList');
         var elResetDeviceBtn = document.getElementById('resetDeviceBtn');
+        var elDeactivateStudentBtn = document.getElementById('deactivateStudentBtn');
+        var elDeleteStudentBtn = document.getElementById('deleteStudentBtn');
+        var elDeleteConfirmBar = document.getElementById('deleteConfirmBar');
+        var elDeleteConfirmName = document.getElementById('deleteConfirmName');
+        var elCancelDeleteStudentBtn = document.getElementById('cancelDeleteStudentBtn');
+        var elConfirmDeleteStudentBtn = document.getElementById('confirmDeleteStudentBtn');
+        var elSelfRegToggleAccess = document.getElementById('selfRegToggleAccess');
+        var elSelfRegToggleAccessLabel = document.getElementById('selfRegToggleAccessLabel');
+        var elSelfRegStatusBadge = document.getElementById('selfRegStatusBadge');
+        var elSelfRegToggleSettings = document.getElementById('selfRegToggleSettings');
+        var elSelfRegToggleSettingsLabel = document.getElementById('selfRegToggleSettingsLabel');
         var elPresetFreeTrialBtn = document.getElementById('presetFreeTrialBtn');
         var elPresetAvailable15Btn = document.getElementById('presetAvailable15Btn');
         var elPresetVipFullBtn = document.getElementById('presetVipFullBtn');
@@ -4018,6 +4215,8 @@
 
           elAccessStudentName.textContent = student.studentName;
           elAccessStudentCode.textContent = student.studentCode;
+          if (elDeleteConfirmBar) elDeleteConfirmBar.classList.remove('open');
+          if (elDeleteConfirmName) elDeleteConfirmName.textContent = student.studentName;
 
           renderAllAccessGrids();
           renderAccessDevicePanel(student.boundDeviceId);
@@ -4029,6 +4228,7 @@
 
         function closeAccessModal() {
           state.editingAccessStudent = null;
+          if (elDeleteConfirmBar) elDeleteConfirmBar.classList.remove('open');
           elAccessBackdrop.classList.remove('open');
           if (!elReportBackdrop.classList.contains('open') && !elSettingsBackdrop.classList.contains('open')) {
             document.body.classList.remove('modal-open');
@@ -4194,6 +4394,205 @@
             })
             .catch(function () {
               showToast('Devices unbound locally; could not reach Google Sheets right now.', 'warn');
+            });
+        }
+
+        function removeStudentFromLocalStorage(studentCode) {
+          try {
+            var list = loadLocallyRegisteredStudents();
+            var targetCode = String(studentCode || '').trim().toLowerCase();
+            var filtered = list.filter(function (s) {
+              return String(s.studentCode || s.code || '').trim().toLowerCase() !== targetCode;
+            });
+            localStorage.setItem(LOCAL_REGISTERED_STUDENTS_KEY, JSON.stringify(filtered));
+          } catch (e) {
+            // ignore
+          }
+        }
+
+        function handleDeactivateStudent() {
+          var target = state.editingAccessStudent;
+          if (!target) return;
+
+          var lockedAccess = { chapters: [], intlMocks: [], arabicMocks: [], patterns: [] };
+          state.editingChaptersSet = {};
+          target.unlockedAccess = lockedAccess;
+          target.boundDeviceId = '';
+
+          state.students = state.students.map(function (st) {
+            if (st.uid === target.uid || st.studentCode.toLowerCase() === target.studentCode.toLowerCase()) {
+              return Object.assign({}, st, { unlockedAccess: lockedAccess, boundDeviceId: '' });
+            }
+            return st;
+          });
+          if (state.selectedReportStudent && state.selectedReportStudent.uid === target.uid) {
+            state.selectedReportStudent.unlockedAccess = lockedAccess;
+            state.selectedReportStudent.boundDeviceId = '';
+          }
+
+          saveLocallyRegisteredStudent({
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode,
+            unlockedAccess: lockedAccess,
+            boundDeviceId: ''
+          });
+
+          renderAllAccessGrids();
+          renderAccessDevicePanel('');
+          renderAllViews();
+
+          var url = getSavedUrl();
+          Promise.all([
+            fetch(url, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'updateAccess',
+                studentId: target.studentId || target.studentCode,
+                studentName: target.studentName,
+                studentCode: target.studentCode,
+                unlockedAccess: lockedAccess
+              })
+            }),
+            fetch(url, {
+              method: 'POST',
+              mode: 'no-cors',
+              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+              body: JSON.stringify({
+                action: 'unbindDevice',
+                studentId: target.studentId || target.studentCode,
+                studentName: target.studentName,
+                studentCode: target.studentCode
+              })
+            })
+          ])
+            .then(function () {
+              showToast('Deactivated "' + target.studentName + '" (all chapters locked & devices cleared).', 'ok');
+              setTimeout(function () { fetchStudentData(true); }, 1600);
+            })
+            .catch(function () {
+              showToast('Deactivated locally; could not reach Google Sheets right now.', 'warn');
+            });
+        }
+
+        function handleDeleteStudent() {
+          var target = state.editingAccessStudent;
+          if (!target) return;
+
+          var deletedName = target.studentName;
+          var deletedCode = target.studentCode;
+          var deletedId = target.studentId || target.studentCode;
+
+          state.students = state.students.filter(function (st) {
+            return st.uid !== target.uid && st.studentCode.toLowerCase() !== deletedCode.toLowerCase();
+          });
+          if (state.selectedReportStudent && state.selectedReportStudent.uid === target.uid) {
+            closeReportModal();
+          }
+          removeStudentFromLocalStorage(deletedCode);
+          closeAccessModal();
+          renderAllViews();
+
+          var url = getSavedUrl();
+          if (!url) {
+            showToast('Deleted "' + deletedName + '" locally.', 'ok');
+            return;
+          }
+
+          fetch(url, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({
+              action: 'deleteStudent',
+              studentId: deletedId,
+              studentName: deletedName,
+              studentCode: deletedCode
+            })
+          })
+            .then(function () {
+              showToast('Deleted "' + deletedName + '" (' + deletedCode + ') from Google Sheets.', 'ok');
+              setTimeout(function () { fetchStudentData(true); }, 1600);
+            })
+            .catch(function () {
+              showToast('Deleted locally; could not reach Google Sheets right now.', 'warn');
+            });
+        }
+
+        /* ===================== Public Self-Registration Toggle ===================== */
+        var portalSettingsState = { selfRegistrationEnabled: true };
+
+        function syncSelfRegUI(enabled) {
+          portalSettingsState.selfRegistrationEnabled = enabled !== false;
+          var isOn = portalSettingsState.selfRegistrationEnabled;
+          if (elSelfRegToggleAccess) elSelfRegToggleAccess.checked = isOn;
+          if (elSelfRegToggleAccessLabel) elSelfRegToggleAccessLabel.textContent = isOn ? 'Open' : 'Closed';
+          if (elSelfRegStatusBadge) {
+            elSelfRegStatusBadge.textContent = isOn ? 'Enabled' : 'Disabled';
+            elSelfRegStatusBadge.className = isOn ? 'tone-jade' : 'tone-crimson';
+          }
+          if (elSelfRegToggleSettings) elSelfRegToggleSettings.checked = isOn;
+          if (elSelfRegToggleSettingsLabel) elSelfRegToggleSettingsLabel.textContent = isOn ? 'Enabled' : 'Disabled';
+        }
+
+        function loadLocalPortalSettings() {
+          try {
+            var raw = localStorage.getItem(PORTAL_SETTINGS_LOCAL_KEY);
+            if (raw) {
+              var parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object') {
+                syncSelfRegUI(parsed.selfRegistrationEnabled !== false);
+                return;
+              }
+            }
+          } catch (e) {
+            // ignore
+          }
+          syncSelfRegUI(true);
+        }
+
+        function savePortalSelfRegistrationSetting(nextEnabled) {
+          var isOn = Boolean(nextEnabled);
+          var payload = {
+            action: 'setPortalSettings',
+            selfRegistrationEnabled: isOn,
+            updatedAt: new Date().toISOString()
+          };
+          syncSelfRegUI(isOn);
+          try {
+            localStorage.setItem(PORTAL_SETTINGS_LOCAL_KEY, JSON.stringify({
+              selfRegistrationEnabled: isOn,
+              updatedAt: payload.updatedAt
+            }));
+          } catch (e) {}
+
+          var url = getSavedUrl();
+          if (!url) {
+            showToast(
+              isOn ? 'Public self-registration enabled locally.' : 'Public self-registration disabled locally.',
+              'ok'
+            );
+            return;
+          }
+
+          fetch(url, {
+            method: 'POST',
+            mode: 'no-cors',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(payload)
+          })
+            .then(function () {
+              showToast(
+                isOn
+                  ? 'Public student self-registration enabled in Google Sheets.'
+                  : 'Public student self-registration disabled in Google Sheets.',
+                'ok'
+              );
+            })
+            .catch(function () {
+              showToast('Updated self-registration setting locally; could not reach Google Sheets.', 'warn');
             });
         }
 
@@ -5415,6 +5814,17 @@
               state.exams = rawExams.map(normalizeExamRow).filter(Boolean);
               state.wrongLog = rawWrongLog.map(normalizeWrongLogRow).filter(Boolean);
 
+              if (data && typeof data === 'object' && !Array.isArray(data) && data.portalSettings) {
+                var psEnabled = data.portalSettings.selfRegistrationEnabled !== false;
+                syncSelfRegUI(psEnabled);
+                try {
+                  localStorage.setItem(PORTAL_SETTINGS_LOCAL_KEY, JSON.stringify({
+                    selfRegistrationEnabled: psEnabled,
+                    updatedAt: data.portalSettings.updatedAt || ''
+                  }));
+                } catch (ePs) {}
+              }
+
               elConnectionStatus.textContent = 'Connected to Google Sheets';
               elConnectionStatus.className = 'tone-jade';
               elLastFetch.textContent =
@@ -5727,6 +6137,32 @@
 
         elSaveAccessBtn.addEventListener('click', handleSaveAccess);
         elResetDeviceBtn.addEventListener('click', handleUnbindDevice);
+        if (elDeactivateStudentBtn) {
+          elDeactivateStudentBtn.addEventListener('click', handleDeactivateStudent);
+        }
+        if (elDeleteStudentBtn && elDeleteConfirmBar) {
+          elDeleteStudentBtn.addEventListener('click', function () {
+            elDeleteConfirmBar.classList.add('open');
+          });
+        }
+        if (elCancelDeleteStudentBtn && elDeleteConfirmBar) {
+          elCancelDeleteStudentBtn.addEventListener('click', function () {
+            elDeleteConfirmBar.classList.remove('open');
+          });
+        }
+        if (elConfirmDeleteStudentBtn) {
+          elConfirmDeleteStudentBtn.addEventListener('click', handleDeleteStudent);
+        }
+        if (elSelfRegToggleAccess) {
+          elSelfRegToggleAccess.addEventListener('change', function () {
+            savePortalSelfRegistrationSetting(elSelfRegToggleAccess.checked);
+          });
+        }
+        if (elSelfRegToggleSettings) {
+          elSelfRegToggleSettings.addEventListener('change', function () {
+            savePortalSelfRegistrationSetting(elSelfRegToggleSettings.checked);
+          });
+        }
         if (elAccessDeviceList) {
           elAccessDeviceList.addEventListener('click', function (e) {
             var removeBtn = e.target && e.target.closest ? e.target.closest('[data-unbind-single-device]') : null;
@@ -5994,6 +6430,7 @@
 
         // Initial Bootstrap
         initTheme();
+        loadLocalPortalSettings();
         fetchStudentData(false);
         loadTeacherBroadcast();
       })();
