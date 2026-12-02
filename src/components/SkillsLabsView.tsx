@@ -83,8 +83,8 @@ export function SkillsLabsView({
     },
     {
       id: 'radicals',
-      label: 'Radicals Explorer',
-      subtitle: 'Top 20 Chinese radicals & curriculum words',
+      label: 'Radicals Lab',
+      subtitle: 'Top 20 radicals, visual cues & interactive drills',
       icon: Sparkles,
     },
     {

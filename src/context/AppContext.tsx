@@ -368,6 +368,20 @@ interface ComputedAnalytics {
   getChapterAccuracy: (chapterId: number) => number;
 }
 
+export interface LabDrillRecordInput {
+  lesson: string;
+  activity: string;
+  kind: string;
+  correct: number;
+  total: number;
+  durationMs: number;
+  wrongItems?: Array<{
+    question: string;
+    userAnswer: string;
+    correctAnswer: string;
+  }>;
+}
+
 interface AppContextValue {
   theme: ThemeMode;
   toggleTheme: () => void;
@@ -403,6 +417,7 @@ interface AppContextValue {
     records: QuestionAnswerRecord[],
     drillElapsedSeconds?: Partial<Record<DrillType, number>>
   ) => Promise<SyncResult | null>;
+  recordLabDrillSession: (input: LabDrillRecordInput) => Promise<SyncResult | null>;
   studyVault: Record<string, StudentStudyBookmark>;
   vaultCount: number;
   isItemBookmarked: (itemType: StudyBookmarkItemType, itemId: string) => boolean;
@@ -1032,6 +1047,90 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [currentStudent, progress]
   );
 
+  const recordLabDrillSession = useCallback(
+    async (input: LabDrillRecordInput): Promise<SyncResult | null> => {
+      if (!currentStudent || !progress) return null;
+      const safeTotal = Math.max(0, Math.round(input.total));
+      if (safeTotal <= 0) return null;
+
+      const safeCorrect = Math.max(0, Math.min(safeTotal, Math.round(input.correct)));
+      const addedWrong = safeTotal - safeCorrect;
+      const nowIso = new Date().toISOString();
+      const today = getTodayIsoDate();
+      const studyDates = progress.studyDates.includes(today)
+        ? progress.studyDates
+        : [...progress.studyDates, today];
+
+      const updatedProgress: StudentProgress = {
+        ...progress,
+        totalSolved: progress.totalSolved + safeTotal,
+        correctCount: progress.correctCount + safeCorrect,
+        wrongCount: progress.wrongCount + addedWrong,
+        studyDates,
+        lastActive: nowIso,
+      };
+
+      saveStudentProgress(updatedProgress);
+      setProgress(updatedProgress);
+
+      const accuracyPercent =
+        updatedProgress.totalSolved > 0
+          ? Math.round((updatedProgress.correctCount / updatedProgress.totalSolved) * 100)
+          : 0;
+      const overallProgressPercent = computeOverallProgress(updatedProgress);
+      const activeMinutes = Math.round(updatedProgress.activeSeconds / 60);
+      const sessionPct = Math.round((safeCorrect / safeTotal) * 100);
+      const deviceId = getOrCreateClientDeviceId();
+
+      const resultEntry: AnalyticsResultLogEntry = {
+        ts: nowIso,
+        code: currentStudent.code,
+        name: currentStudent.name,
+        lesson: input.lesson,
+        activity: input.activity,
+        kind: input.kind,
+        correct: safeCorrect,
+        total: safeTotal,
+        pct: sessionPct,
+        duration_ms: Math.max(1000, Math.round(input.durationMs)),
+        device: deviceId,
+      };
+
+      const wrongEntries: AnalyticsWrongLogEntry[] = (input.wrongItems ?? []).map((item) => ({
+        ts: nowIso,
+        code: currentStudent.code,
+        name: currentStudent.name,
+        lesson: input.lesson,
+        activity: input.activity,
+        question: item.question,
+        user_answer: item.userAnswer || 'Not answered',
+        correct_answer: item.correctAnswer,
+      }));
+
+      const payload: SheetsSyncPayload = {
+        studentId: currentStudent.id,
+        studentName: currentStudent.name,
+        studentCode: currentStudent.code,
+        totalSolved: updatedProgress.totalSolved,
+        correctCount: updatedProgress.correctCount,
+        wrongCount: updatedProgress.wrongCount,
+        accuracyPercent,
+        activeMinutes,
+        overallProgressPercent,
+        lastActive: nowIso,
+        chapterExamResults: updatedProgress.chapterExamResults ?? [],
+        finalExamResults: updatedProgress.finalExamResults ?? [],
+        resultEntry,
+        wrongEntries,
+      };
+
+      const result = await syncStudentStatsToSheets(payload);
+      setLastSyncResult(result);
+      return result;
+    },
+    [currentStudent, progress]
+  );
+
   const recordChapterExamResult = useCallback(
     async (
       examResult: ChapterExamResult,
@@ -1440,6 +1539,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     recordCompletedSession,
     recordChapterExamResult,
     recordFinalExamResult,
+    recordLabDrillSession,
     studyVault,
     vaultCount,
     isItemBookmarked,

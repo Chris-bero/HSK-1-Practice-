@@ -59,5 +59,6 @@ export const STORAGE_KEYS = {
   CLIENT_DEVICE_ID: `${STORAGE_PREFIX}client_device_id_v1`,
   DISMISSED_BROADCASTS: `${STORAGE_PREFIX}dismissed_broadcasts_v1`,
   SPEED_MATCH_BEST_PREFIX: `${STORAGE_PREFIX}speed_best_v1_`,
+  RADICALS_STATS_PREFIX: `${STORAGE_PREFIX}radicals_stats_v1_`,
   ANALYTICS_RETRY_QUEUE: `${STORAGE_PREFIX}analytics_retry_queue_v1`,
 } as const;
