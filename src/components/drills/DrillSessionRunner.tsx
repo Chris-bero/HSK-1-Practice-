@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Award,
@@ -11,6 +12,10 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
+import {
+  WrongQuestionSummaryItem,
+  WrongQuestionsSummaryModal,
+} from '../WrongQuestionsSummaryModal';
 import { CHAPTERS_DATA, DRILL_METADATA } from '../../data/chaptersData';
 import {
   ChapterData,
@@ -74,12 +79,19 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
         : 'practice';
 
   const [sessionSeed, setSessionSeed] = useState(0);
+  const [retryQuestionsOverride, setRetryQuestionsOverride] = useState<DrillQuestion[] | null>(
+    null
+  );
+  const [retryRound, setRetryRound] = useState(0);
   // Capture a stable snapshot of mistakes at session start so questions do not shift during review
   const [mistakesSnapshot, setMistakesSnapshot] = useState<MistakeItem[]>(
     () => progress?.mistakes ?? []
   );
 
   const questions = useMemo<DrillQuestion[]>(() => {
+    if (retryQuestionsOverride && retryQuestionsOverride.length > 0) {
+      return retryQuestionsOverride;
+    }
     if (source.kind === 'chapter') {
       return generateDrillQuestions(source.chapter, source.drillKey);
     }
@@ -87,12 +99,13 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
       return generateCustomQuizQuestions(CHAPTERS_DATA, source.config);
     }
     return generateMistakeReviewQuestions(CHAPTERS_DATA, mistakesSnapshot);
-  }, [source, mistakesSnapshot, sessionSeed]);
+  }, [retryQuestionsOverride, source, mistakesSnapshot, sessionSeed]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, QuestionAnswerRecord>>({});
   const [lockedQuestions, setLockedQuestions] = useState<Record<string, boolean>>({});
   const [isFinished, setIsFinished] = useState(false);
+  const [showWrongSummaryModal, setShowWrongSummaryModal] = useState(false);
   const [syncSavedMessage, setSyncSavedMessage] = useState<string>('');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -178,19 +191,25 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
     return 'Past Mistakes Review · Practice Mode';
   }, [source, mode, chapterTitleMap]);
 
+  const isWrongRetryMode = Boolean(retryQuestionsOverride && retryQuestionsOverride.length > 0);
+
   const sessionTitle = useMemo(() => {
+    let baseTitle: string;
     if (source.kind === 'chapter') {
-      return source.drillKey === 'mixed'
-        ? 'Comprehensive Chapter Quiz'
-        : DRILL_METADATA[source.drillKey].titleAr;
+      baseTitle =
+        source.drillKey === 'mixed'
+          ? 'Comprehensive Chapter Quiz'
+          : DRILL_METADATA[source.drillKey].titleAr;
+    } else if (source.kind === 'custom') {
+      baseTitle =
+        source.config.drillScope === 'all'
+          ? 'Custom Practice (All Drill Types)'
+          : DRILL_METADATA[source.config.drillScope].titleAr;
+    } else {
+      baseTitle = 'Review My Mistakes';
     }
-    if (source.kind === 'custom') {
-      return source.config.drillScope === 'all'
-        ? 'Custom Practice (All Drill Types)'
-        : DRILL_METADATA[source.config.drillScope].titleAr;
-    }
-    return 'Review My Mistakes';
-  }, [source]);
+    return isWrongRetryMode ? `${baseTitle} — Wrong Questions Retry` : baseTitle;
+  }, [source, isWrongRetryMode]);
 
   const isMultiDrillSession =
     (source.kind === 'chapter' && source.drillKey === 'mixed') ||
@@ -212,6 +231,8 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
     }
     drillTimeRef.current = {};
     flushedTimeRef.current = false;
+    setRetryQuestionsOverride(null);
+    setShowWrongSummaryModal(false);
     setElapsedSeconds(0);
     setSessionSeed((s) => s + 1);
     setCurrentIndex(0);
@@ -219,6 +240,27 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
     setLockedQuestions({});
     setIsFinished(false);
     setSyncSavedMessage('');
+  };
+
+  const handleRetryWrongQuestions = () => {
+    const wrongList = questions.filter((q) => !answers[q.id]?.isCorrect);
+    if (wrongList.length === 0) {
+      setShowWrongSummaryModal(false);
+      return;
+    }
+    stopChineseSpeech();
+    drillTimeRef.current = {};
+    flushedTimeRef.current = false;
+    setShowWrongSummaryModal(false);
+    setRetryQuestionsOverride(wrongList);
+    setRetryRound((r) => r + 1);
+    setElapsedSeconds(0);
+    setCurrentIndex(0);
+    setAnswers({});
+    setLockedQuestions({});
+    setIsFinished(false);
+    setSyncSavedMessage('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectOption = (optionId: string, label: string, isCorrect: boolean) => {
@@ -343,8 +385,9 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
             : `Custom (${source.config.chapterIds.length} ch.)`
           : 'Mistake Review';
 
-    const sessionKind =
-      source.kind === 'mistakes'
+    const sessionKind = isWrongRetryMode
+      ? 'wrong-retry'
+      : source.kind === 'mistakes'
         ? 'mistake-review'
         : source.kind === 'custom'
           ? `custom-${mode}`
@@ -352,9 +395,12 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
             ? 'drill-exam'
             : 'drill-practice';
 
+    const hasWrongAnswers = finalRecords.some((rec) => !rec.isCorrect);
     setIsFinished(true);
+    setShowWrongSummaryModal(hasWrongAnswers);
+
     const syncRes = await recordCompletedSession(finalRecords, capturedDrillTime, {
-      isMistakeReview: source.kind === 'mistakes',
+      isMistakeReview: source.kind === 'mistakes' || isWrongRetryMode,
       lesson: lessonLabel,
       activity: sessionTitle,
       kind: sessionKind,
@@ -401,6 +447,62 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
     const scorePercent = Math.round((correctTotal / total) * 100);
     const remainingMistakesCount = progress?.mistakes.length ?? 0;
 
+    const wrongSummaryItems: WrongQuestionSummaryItem[] = questions.reduce<
+      WrongQuestionSummaryItem[]
+    >((acc, q, idx) => {
+      const rec = answers[q.id];
+      if (rec?.isCorrect) return acc;
+
+      const isFillBlank = q.drillType === 'fill-in-blank' && Boolean(q.sentenceWithBlank);
+      const expectedAnswer =
+        q.drillType === 'true-false'
+          ? q.isStatementTrue
+            ? 'TRUE'
+            : 'FALSE'
+          : q.correctDisplay;
+
+      const noteParts: string[] = [];
+      if (q.explanation) {
+        noteParts.push(q.explanation);
+      } else if (isFillBlank && q.promptPrimary) {
+        noteParts.push(`Sentence meaning: ${q.promptPrimary}`);
+      } else if (q.drillType === 'sentence-builder' && q.promptPrimary) {
+        noteParts.push(`Arrange the Mandarin words to express: "${q.promptPrimary}".`);
+      } else if (q.drillType === 'listening') {
+        noteParts.push('Replay the audio and connect the spoken Mandarin syllables with their characters.');
+      }
+
+      const categorySuffix =
+        source.kind !== 'chapter'
+          ? ` · ${chapterTitleMap.get(q.chapterId) ?? `Chapter ${q.chapterId}`}`
+          : '';
+
+      acc.push({
+        id: q.id,
+        questionNumber: idx + 1,
+        categoryLabel: `${DRILL_METADATA[q.drillType].titleAr}${categorySuffix}`,
+        prompt: q.sentenceWithBlank || q.promptPrimary,
+        promptPinyin: q.drillType !== 'hanzi-to-pinyin' ? q.promptPinyin : undefined,
+        isHanziPrompt: Boolean(
+          q.sentenceWithBlank ||
+            q.drillType === 'hanzi-to-arabic' ||
+            q.drillType === 'hanzi-to-pinyin' ||
+            q.drillType === 'sentence-hanzi-to-arabic' ||
+            q.drillType === 'true-false'
+        ),
+        userAnswer: rec?.userDisplay ?? 'Not answered',
+        correctAnswer: expectedAnswer,
+        correctPinyin: q.correctPinyinDisplay,
+        correctedHanzi:
+          q.drillType === 'true-false' && !q.isStatementTrue ? q.correctedHanzi : undefined,
+        correctedPinyin:
+          q.drillType === 'true-false' && !q.isStatementTrue ? q.correctedPinyin : undefined,
+        explanation: noteParts.length > 0 ? noteParts.join(' ') : undefined,
+        audioText: q.audioText,
+      });
+      return acc;
+    }, []);
+
     return (
       <motion.section
         initial={{ opacity: 0, y: 10 }}
@@ -408,6 +510,16 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
         transition={{ duration: 0.2 }}
         className="mx-auto max-w-4xl px-4 sm:px-6 py-10 space-y-8"
       >
+        <WrongQuestionsSummaryModal
+          isOpen={showWrongSummaryModal}
+          contextLabel={`${sessionContextLabel} · ${sessionTitle}`}
+          totalQuestions={total}
+          wrongItems={wrongSummaryItems}
+          showPinyin={showPinyin}
+          onRetryWrong={handleRetryWrongQuestions}
+          onClose={() => setShowWrongSummaryModal(false)}
+        />
+
         {/* Overall score summary card */}
         <div className="neo-frame rounded-xl p-8 text-center space-y-6 bg-white dark:bg-[#1E1C1A]">
           <div className="mx-auto cinnabar-seal w-16 h-16 rounded-lg flex items-center justify-center bg-[#B91C1C]/5 dark:bg-[#EF4444]/10">
@@ -425,10 +537,10 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
               </span>
             </h1>
 
-            {source.kind === 'mistakes' && correctTotal > 0 && (
+            {(source.kind === 'mistakes' || isWrongRetryMode) && correctTotal > 0 && (
               <p className="text-xs font-semibold text-[#15803D] dark:text-[#22C55E] pt-1">
                 {correctTotal} mastered {correctTotal === 1 ? 'item was' : 'items were'} automatically
-                removed from your mistakes list.
+                updated in your mistakes list.
               </p>
             )}
 
@@ -465,17 +577,34 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {wrongSummaryItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowWrongSummaryModal(true)}
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                <AlertCircle className="w-4 h-4" />
+                <span>Wrong Questions Summary ({wrongSummaryItems.length})</span>
+              </button>
+            )}
+
             {(source.kind !== 'mistakes' || remainingMistakesCount > 0) && (
               <button
                 type="button"
                 onClick={handleRestart}
-                className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors"
+                className={`inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                  wrongSummaryItems.length > 0
+                    ? 'border border-[#B91C1C]/35 dark:border-[#EF4444]/40 bg-[#B91C1C]/8 dark:bg-[#EF4444]/12 text-[#B91C1C] dark:text-[#EF4444] hover:bg-[#B91C1C]/15'
+                    : 'bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white'
+                }`}
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>
                   {source.kind === 'mistakes'
                     ? `Review Remaining Mistakes (${remainingMistakesCount})`
-                    : 'Retry Drill'}
+                    : isWrongRetryMode
+                      ? 'Retry Full Drill'
+                      : 'Retry Drill'}
                 </span>
               </button>
             )}
@@ -483,7 +612,7 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
             <button
               type="button"
               onClick={handleExitClick}
-              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors"
+              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>
@@ -753,7 +882,7 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
       )}
 
       {/* Active drill engine */}
-      <div className="pt-2">
+      <div key={`${currentQuestion.id}-r${retryRound}`} className="pt-2">
         {currentQuestion.drillType === 'hanzi-to-arabic' && (
           <HanziToArabicDrill
             question={currentQuestion}

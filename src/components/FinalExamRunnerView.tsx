@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowLeft,
   Award,
@@ -24,6 +25,10 @@ import {
 } from '../types';
 import { generateFinalExam } from '../utils/finalExamGenerator';
 import { stopChineseSpeech } from '../utils/speech';
+import {
+  WrongQuestionSummaryItem,
+  WrongQuestionsSummaryModal,
+} from './WrongQuestionsSummaryModal';
 import { SpeakChineseButton } from './drills/SpeakChineseButton';
 
 interface FinalExamRunnerViewProps {
@@ -46,22 +51,36 @@ export function FinalExamRunnerView({
   chapterIds,
   onExit,
 }: FinalExamRunnerViewProps) {
-  const { showPinyin, recordFinalExamResult } = useApp();
+  const { showPinyin, recordFinalExamResult, recordCompletedSession } = useApp();
 
   const [retakeNonce, setRetakeNonce] = useState(0);
+  const [retryQuestionIds, setRetryQuestionIds] = useState<string[] | null>(null);
   const examPaper = useMemo(
     () => generateFinalExam(modelId, chapterIds, retakeNonce),
     [modelId, chapterIds, retakeNonce]
   );
 
+  const isWrongRetryMode = Boolean(retryQuestionIds && retryQuestionIds.length > 0);
+  const activeParts = useMemo(() => {
+    if (!retryQuestionIds || retryQuestionIds.length === 0) return examPaper.parts;
+    const idSet = new Set(retryQuestionIds);
+    return examPaper.parts
+      .map((part) => ({
+        ...part,
+        questions: part.questions.filter((q) => idSet.has(q.id)),
+      }))
+      .filter((part) => part.questions.length > 0);
+  }, [examPaper.parts, retryQuestionIds]);
+
   const allQuestions = useMemo(
-    () => examPaper.parts.flatMap((p) => p.questions),
-    [examPaper]
+    () => activeParts.flatMap((p) => p.questions),
+    [activeParts]
   );
 
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [remainingSeconds, setRemainingSeconds] = useState<number>(examPaper.durationSeconds);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [showWrongSummaryModal, setShowWrongSummaryModal] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'wrong' | 'all'>('wrong');
@@ -86,11 +105,12 @@ export function FinalExamRunnerView({
     };
   }, []);
 
+  const totalActiveQuestions = allQuestions.length;
   const answeredCount = useMemo(
     () => allQuestions.filter((q) => Boolean(selectedAnswers[q.id])).length,
     [allQuestions, selectedAnswers]
   );
-  const unansweredCount = examPaper.totalQuestions - answeredCount;
+  const unansweredCount = totalActiveQuestions - answeredCount;
 
   const submitExam = useCallback(
     async (triggeredByTimeout: boolean) => {
@@ -101,7 +121,7 @@ export function FinalExamRunnerView({
       const currentSelections = selectedAnswersRef.current;
       const elapsed = Math.max(1, examPaper.durationSeconds - remainingRef.current);
 
-      const partScores: FinalExamPartScore[] = examPaper.parts.map((part) => {
+      const partScores: FinalExamPartScore[] = activeParts.map((part) => {
         const correctInPart = part.questions.filter(
           (q) => currentSelections[q.id] === q.correctOptionId
         ).length;
@@ -115,7 +135,7 @@ export function FinalExamRunnerView({
       });
 
       const totalCorrect = partScores.reduce((sum, p) => sum + p.correct, 0);
-      const total = examPaper.totalQuestions;
+      const total = allQuestions.length;
       const percentage = total > 0 ? Math.round((totalCorrect / total) * 100) : 0;
 
       const records: QuestionAnswerRecord[] = allQuestions.map((q) => {
@@ -171,20 +191,39 @@ export function FinalExamRunnerView({
       setFinalResult(resultObj);
       setTimedOut(triggeredByTimeout);
       setIsSubmitted(true);
+      setShowWrongSummaryModal(totalCorrect < total);
       setShowUnansweredConfirm(false);
       setReviewFilter(totalCorrect < total ? 'wrong' : 'all');
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
-      const syncRes = await recordFinalExamResult(resultObj, records, drillElapsedSeconds);
+      const syncRes = isWrongRetryMode
+        ? await recordCompletedSession(records, drillElapsedSeconds, {
+            isMistakeReview: true,
+            lesson: examPaper.scopeLabel,
+            activity: `${examPaper.modelLabel} — Wrong Questions Retry`,
+            kind: 'exam-wrong-retry',
+            durationMs: elapsed * 1000,
+          })
+        : await recordFinalExamResult(resultObj, records, drillElapsedSeconds);
+
       if (syncRes) {
         setSyncMessage(
           syncRes.syncedRemotely
-            ? 'Final exam score and Part I–V breakdown synced to the Teacher Dashboard.'
-            : 'Final exam score saved locally on this device.'
+            ? isWrongRetryMode
+              ? 'Wrong-questions retry results synced to your study log.'
+              : 'Final exam score and Part I–V breakdown synced to the Teacher Dashboard.'
+            : 'Results saved locally on this device.'
         );
       }
     },
-    [allQuestions, examPaper, recordFinalExamResult]
+    [
+      activeParts,
+      allQuestions,
+      examPaper,
+      isWrongRetryMode,
+      recordCompletedSession,
+      recordFinalExamResult,
+    ]
   );
 
   // 60-minute countdown timer
@@ -242,6 +281,8 @@ export function FinalExamRunnerView({
   const handleRetake = () => {
     stopChineseSpeech();
     submittedRef.current = false;
+    setRetryQuestionIds(null);
+    setShowWrongSummaryModal(false);
     setSelectedAnswers({});
     setRemainingSeconds(examPaper.durationSeconds);
     setIsSubmitted(false);
@@ -250,6 +291,28 @@ export function FinalExamRunnerView({
     setFinalResult(null);
     setSyncMessage('');
     setRetakeNonce((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRetryWrongQuestions = () => {
+    const wrongIds = allQuestions
+      .filter((q) => selectedAnswers[q.id] !== q.correctOptionId)
+      .map((q) => q.id);
+    if (wrongIds.length === 0) {
+      setShowWrongSummaryModal(false);
+      return;
+    }
+    stopChineseSpeech();
+    submittedRef.current = false;
+    setShowWrongSummaryModal(false);
+    setRetryQuestionIds(wrongIds);
+    setSelectedAnswers({});
+    setRemainingSeconds(examPaper.durationSeconds);
+    setIsSubmitted(false);
+    setTimedOut(false);
+    setShowUnansweredConfirm(false);
+    setFinalResult(null);
+    setSyncMessage('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -278,6 +341,29 @@ export function FinalExamRunnerView({
               badgeBg: 'bg-[#B91C1C]/12 dark:bg-[#EF4444]/15 border-[#B91C1C]/30',
             };
 
+    const wrongSummaryItems: WrongQuestionSummaryItem[] = wrongQuestions.map((q) => {
+      const chosenId = selectedAnswers[q.id];
+      const chosenOpt = q.options.find((o) => o.id === chosenId);
+      const roman = ['I', 'II', 'III', 'IV', 'V'][q.part - 1];
+      return {
+        id: q.id,
+        questionNumber: q.number,
+        categoryLabel: `Part ${roman} · ${q.subTypeLabel}`,
+        prompt: q.sentenceWithBlank || q.promptPrimary,
+        promptPinyin: q.drillType !== 'hanzi-to-pinyin' ? q.promptPinyin : undefined,
+        isHanziPrompt: q.isHanziPrompt,
+        dialogueLines: q.part === 3 ? q.dialogueLines : undefined,
+        passageHanzi: q.part === 3 ? q.passageHanzi : undefined,
+        passagePinyin: q.part === 3 ? q.passagePinyin : undefined,
+        userAnswer: chosenOpt?.label ?? 'Not answered',
+        correctAnswer: q.correctDisplay,
+        correctedHanzi: q.part !== 3 ? q.correctedHanzi : undefined,
+        correctedPinyin: q.part !== 3 ? q.correctedPinyin : undefined,
+        explanation: q.explanation,
+        audioText: q.audioText,
+      };
+    });
+
     return (
       <motion.section
         initial={{ opacity: 0, y: 10 }}
@@ -285,6 +371,20 @@ export function FinalExamRunnerView({
         transition={{ duration: 0.2 }}
         className="mx-auto max-w-4xl px-4 sm:px-6 py-10 space-y-8"
       >
+        <WrongQuestionsSummaryModal
+          isOpen={showWrongSummaryModal}
+          contextLabel={
+            isWrongRetryMode
+              ? `${examPaper.modelLabel} — Wrong Questions Retry`
+              : `${examPaper.modelLabel} · ${examPaper.scopeLabel}`
+          }
+          totalQuestions={finalResult.total}
+          wrongItems={wrongSummaryItems}
+          showPinyin={showPinyin}
+          onRetryWrong={handleRetryWrongQuestions}
+          onClose={() => setShowWrongSummaryModal(false)}
+        />
+
         {/* Final Score Hero */}
         <div className="neo-frame rounded-xl p-7 sm:p-9 bg-white dark:bg-[#1E1C1A] text-center space-y-6">
           <div className="mx-auto cinnabar-seal w-16 h-16 rounded-lg flex items-center justify-center bg-[#B91C1C]/5 dark:bg-[#EF4444]/10">
@@ -293,7 +393,11 @@ export function FinalExamRunnerView({
 
           <div className="space-y-2">
             <div className="inline-flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-[#57534E] dark:text-[#A8A29E]">
-              <span>{examPaper.modelLabel}</span>
+              <span>
+                {isWrongRetryMode
+                  ? `${examPaper.modelLabel} — Wrong Questions Retry`
+                  : examPaper.modelLabel}
+              </span>
               <span aria-hidden="true">·</span>
               <span>{examPaper.scopeLabel}</span>
               <span aria-hidden="true">·</span>
@@ -346,15 +450,30 @@ export function FinalExamRunnerView({
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {wrongSummaryItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowWrongSummaryModal(true)}
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                <AlertCircle className="w-4 h-4" />
+                <span>Wrong Questions Summary ({wrongSummaryItems.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleRetake}
-              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors"
+              className={`inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                wrongSummaryItems.length > 0
+                  ? 'border border-[#B91C1C]/35 dark:border-[#EF4444]/40 bg-[#B91C1C]/8 dark:bg-[#EF4444]/12 text-[#B91C1C] dark:text-[#EF4444] hover:bg-[#B91C1C]/15'
+                  : 'bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white'
+              }`}
             >
               {examPaper.isDeterministic ? (
                 <>
                   <RotateCcw className="w-4 h-4" />
-                  <span>Retake This Model</span>
+                  <span>{isWrongRetryMode ? 'Retake Full Model' : 'Retake This Model'}</span>
                 </>
               ) : (
                 <>
@@ -367,7 +486,7 @@ export function FinalExamRunnerView({
             <button
               type="button"
               onClick={onExit}
-              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors"
+              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Final Exams Portal</span>
@@ -632,7 +751,8 @@ export function FinalExamRunnerView({
   /* ===================== SINGLE-PAGE 50-QUESTION FINAL EXAM SHEET ===================== */
   const timerUrgent = remainingSeconds <= 60;
   const timerWarning = !timerUrgent && remainingSeconds <= 10 * 60;
-  const progressPercent = Math.round((answeredCount / examPaper.totalQuestions) * 100);
+  const progressPercent =
+    totalActiveQuestions > 0 ? Math.round((answeredCount / totalActiveQuestions) * 100) : 0;
 
   return (
     <div className="pb-14">
@@ -654,7 +774,9 @@ export function FinalExamRunnerView({
 
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-[#B91C1C] dark:text-[#EF4444] uppercase tracking-wider truncate">
-                {examPaper.modelLabel}
+                {isWrongRetryMode
+                  ? `${examPaper.modelLabel} · Wrong Questions Retry`
+                  : examPaper.modelLabel}
               </p>
               <p className="text-xs font-semibold text-[#57534E] dark:text-[#A8A29E] truncate">
                 {examPaper.scopeLabel}
@@ -664,7 +786,7 @@ export function FinalExamRunnerView({
 
           {/* Part I–V Quick Jump Buttons (Desktop) */}
           <div className="hidden lg:flex items-center gap-1.5">
-            {examPaper.parts.map((part) => {
+            {activeParts.map((part) => {
               const partAnswered = part.questions.filter((q) => Boolean(selectedAnswers[q.id])).length;
               const partComplete = partAnswered === part.questions.length;
               return (
@@ -684,7 +806,7 @@ export function FinalExamRunnerView({
             })}
           </div>
 
-          {/* Live Answered Counter + 60-Minute Countdown */}
+          {/* Live Answered Counter + Countdown */}
           <div className="flex items-center gap-2.5 shrink-0">
             <div
               aria-label="Answered questions"
@@ -692,7 +814,7 @@ export function FinalExamRunnerView({
             >
               <ClipboardCheck className="w-4 h-4 text-[#15803D] dark:text-[#22C55E] shrink-0" />
               <span>
-                {answeredCount} / {examPaper.totalQuestions}
+                {answeredCount} / {totalActiveQuestions}
               </span>
             </div>
 
@@ -738,13 +860,16 @@ export function FinalExamRunnerView({
                     <Shuffle className="w-3.5 h-3.5" />
                   )}
                   <span>
-                    {examPaper.isDeterministic
-                      ? `Standardized Fixed-Seed Paper (${examPaper.seedTag})`
-                      : `Dynamic Randomized Paper (${examPaper.seedTag})`}
+                    {isWrongRetryMode
+                      ? 'Focused Wrong-Questions Retry'
+                      : examPaper.isDeterministic
+                        ? `Standardized Fixed-Seed Paper (${examPaper.seedTag})`
+                        : `Dynamic Randomized Paper (${examPaper.seedTag})`}
                   </span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-bold text-[#1C1917] dark:text-[#F5F2EB]">
                   {examPaper.modelLabel}
+                  {isWrongRetryMode ? ` (${totalActiveQuestions} Q Retry)` : ''}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#A8A29E]">
                   Scope: <strong className="text-[#1C1917] dark:text-[#F5F2EB]">{examPaper.scopeLabel}</strong>
@@ -757,17 +882,18 @@ export function FinalExamRunnerView({
                 Time Limit: {Math.round(examPaper.durationSeconds / 60)} Minutes
               </p>
               <p>
-                {examPaper.parts.length} Parts · {examPaper.totalQuestions} Points
+                {activeParts.length} {activeParts.length === 1 ? 'Part' : 'Parts'} ·{' '}
+                {totalActiveQuestions} Points
               </p>
               <p>
-                Passing Threshold: 70% ({Math.ceil(examPaper.totalQuestions * 0.7)} /{' '}
-                {examPaper.totalQuestions})
+                Passing Threshold: 70% ({Math.ceil(totalActiveQuestions * 0.7)} /{' '}
+                {totalActiveQuestions})
               </p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-3 border-t border-[#1C1917]/10 dark:border-[#F5F2EB]/10 text-xs">
-            {examPaper.parts.map((p) => (
+            {activeParts.map((p) => (
               <button
                 key={p.partNumber}
                 type="button"
@@ -785,8 +911,8 @@ export function FinalExamRunnerView({
           </div>
         </div>
 
-        {/* All 5 Exam Parts on One Scrollable Page */}
-        {examPaper.parts.map((part) => {
+        {/* All Active Exam Parts on One Scrollable Page */}
+        {activeParts.map((part) => {
           const partAnswered = part.questions.filter((q) => Boolean(selectedAnswers[q.id])).length;
 
           return (
@@ -837,11 +963,13 @@ export function FinalExamRunnerView({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-[#1C1917] dark:text-[#F5F2EB]">
-                Ready to Submit Your Final Exam?
+                {isWrongRetryMode
+                  ? 'Ready to Submit Your Retry?'
+                  : 'Ready to Submit Your Final Exam?'}
               </h3>
               <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#A8A29E] tabular-nums">
                 You have answered <strong>{answeredCount}</strong> of{' '}
-                <strong>{examPaper.totalQuestions}</strong> questions. Time remaining:{' '}
+                <strong>{totalActiveQuestions}</strong> questions. Time remaining:{' '}
                 <strong>{formatCountdown(remainingSeconds)}</strong>.
               </p>
             </div>

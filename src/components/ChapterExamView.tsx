@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowLeft,
   Award,
@@ -22,6 +23,10 @@ import {
 } from '../types';
 import { generateChapterExam } from '../utils/chapterExamGenerator';
 import { stopChineseSpeech } from '../utils/speech';
+import {
+  WrongQuestionSummaryItem,
+  WrongQuestionsSummaryModal,
+} from './WrongQuestionsSummaryModal';
 import { SpeakChineseButton } from './drills/SpeakChineseButton';
 
 interface ChapterExamViewProps {
@@ -39,18 +44,33 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
-  const { showPinyin, recordChapterExamResult } = useApp();
+  const { showPinyin, recordChapterExamResult, recordCompletedSession } = useApp();
 
   const [examSeed, setExamSeed] = useState(0);
+  const [retryQuestionIds, setRetryQuestionIds] = useState<string[] | null>(null);
   const examPaper = useMemo(() => generateChapterExam(chapter), [chapter, examSeed]);
+
+  const isWrongRetryMode = Boolean(retryQuestionIds && retryQuestionIds.length > 0);
+  const activeParts = useMemo(() => {
+    if (!retryQuestionIds || retryQuestionIds.length === 0) return examPaper.parts;
+    const idSet = new Set(retryQuestionIds);
+    return examPaper.parts
+      .map((part) => ({
+        ...part,
+        questions: part.questions.filter((q) => idSet.has(q.id)),
+      }))
+      .filter((part) => part.questions.length > 0);
+  }, [examPaper.parts, retryQuestionIds]);
+
   const allQuestions = useMemo(
-    () => examPaper.parts.flatMap((p) => p.questions),
-    [examPaper]
+    () => activeParts.flatMap((p) => p.questions),
+    [activeParts]
   );
 
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
   const [remainingSeconds, setRemainingSeconds] = useState<number>(examPaper.durationSeconds);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [showWrongSummaryModal, setShowWrongSummaryModal] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'wrong' | 'all'>('wrong');
@@ -75,11 +95,12 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
     };
   }, []);
 
+  const totalActiveQuestions = allQuestions.length;
   const answeredCount = useMemo(
     () => allQuestions.filter((q) => Boolean(selectedAnswers[q.id])).length,
     [allQuestions, selectedAnswers]
   );
-  const unansweredCount = examPaper.totalQuestions - answeredCount;
+  const unansweredCount = totalActiveQuestions - answeredCount;
 
   const submitExam = useCallback(
     async (triggeredByTimeout: boolean) => {
@@ -90,7 +111,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
       const currentSelections = selectedAnswersRef.current;
       const elapsed = Math.max(1, examPaper.durationSeconds - remainingRef.current);
 
-      const partScores: ChapterExamPartScore[] = examPaper.parts.map((part) => {
+      const partScores: ChapterExamPartScore[] = activeParts.map((part) => {
         const correctInPart = part.questions.filter(
           (q) => currentSelections[q.id] === q.correctOptionId
         ).length;
@@ -104,7 +125,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
       });
 
       const totalCorrect = partScores.reduce((sum, p) => sum + p.correct, 0);
-      const total = examPaper.totalQuestions;
+      const total = allQuestions.length;
       const percentage = total > 0 ? Math.round((totalCorrect / total) * 100) : 0;
 
       const records: QuestionAnswerRecord[] = allQuestions.map((q) => {
@@ -155,20 +176,40 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
       setFinalResult(resultObj);
       setTimedOut(triggeredByTimeout);
       setIsSubmitted(true);
+      setShowWrongSummaryModal(totalCorrect < total);
       setShowUnansweredConfirm(false);
       setReviewFilter(totalCorrect < total ? 'wrong' : 'all');
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
-      const syncRes = await recordChapterExamResult(resultObj, records, drillElapsedSeconds);
+      const syncRes = isWrongRetryMode
+        ? await recordCompletedSession(records, drillElapsedSeconds, {
+            isMistakeReview: true,
+            lesson: `Chapter ${chapter.id}`,
+            activity: `${examPaper.chapterTitle} Exam — Wrong Questions Retry`,
+            kind: 'exam-wrong-retry',
+            durationMs: elapsed * 1000,
+          })
+        : await recordChapterExamResult(resultObj, records, drillElapsedSeconds);
+
       if (syncRes) {
         setSyncMessage(
           syncRes.syncedRemotely
-            ? 'Exam score and part breakdown synced to the Teacher Dashboard.'
-            : 'Exam score saved locally on this device.'
+            ? isWrongRetryMode
+              ? 'Wrong-questions retry results synced to your study log.'
+              : 'Exam score and part breakdown synced to the Teacher Dashboard.'
+            : 'Results saved locally on this device.'
         );
       }
     },
-    [allQuestions, chapter, examPaper, recordChapterExamResult]
+    [
+      activeParts,
+      allQuestions,
+      chapter,
+      examPaper,
+      isWrongRetryMode,
+      recordChapterExamResult,
+      recordCompletedSession,
+    ]
   );
 
   // 45-minute countdown timer
@@ -226,6 +267,8 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
   const handleRetake = () => {
     stopChineseSpeech();
     submittedRef.current = false;
+    setRetryQuestionIds(null);
+    setShowWrongSummaryModal(false);
     setSelectedAnswers({});
     setRemainingSeconds(examPaper.durationSeconds);
     setIsSubmitted(false);
@@ -234,6 +277,28 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
     setFinalResult(null);
     setSyncMessage('');
     setExamSeed((s) => s + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRetryWrongQuestions = () => {
+    const wrongIds = allQuestions
+      .filter((q) => selectedAnswers[q.id] !== q.correctOptionId)
+      .map((q) => q.id);
+    if (wrongIds.length === 0) {
+      setShowWrongSummaryModal(false);
+      return;
+    }
+    stopChineseSpeech();
+    submittedRef.current = false;
+    setShowWrongSummaryModal(false);
+    setRetryQuestionIds(wrongIds);
+    setSelectedAnswers({});
+    setRemainingSeconds(examPaper.durationSeconds);
+    setIsSubmitted(false);
+    setTimedOut(false);
+    setShowUnansweredConfirm(false);
+    setFinalResult(null);
+    setSyncMessage('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -262,6 +327,26 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
               badgeBg: 'bg-[#B91C1C]/12 dark:bg-[#EF4444]/15 border-[#B91C1C]/30',
             };
 
+    const wrongSummaryItems: WrongQuestionSummaryItem[] = wrongQuestions.map((q) => {
+      const chosenId = selectedAnswers[q.id];
+      const chosenOpt = q.options.find((o) => o.id === chosenId);
+      const roman = ['I', 'II', 'III', 'IV'][q.part - 1];
+      return {
+        id: q.id,
+        questionNumber: q.number,
+        categoryLabel: `Part ${roman} · ${q.subTypeLabel}`,
+        prompt: q.sentenceWithBlank || q.promptPrimary,
+        promptPinyin: q.drillType !== 'hanzi-to-pinyin' ? q.promptPinyin : undefined,
+        isHanziPrompt: q.isHanziPrompt,
+        userAnswer: chosenOpt?.label ?? 'Not answered',
+        correctAnswer: q.correctDisplay,
+        correctedHanzi: q.correctedHanzi,
+        correctedPinyin: q.correctedPinyin,
+        explanation: q.explanation,
+        audioText: q.audioText,
+      };
+    });
+
     return (
       <motion.section
         initial={{ opacity: 0, y: 10 }}
@@ -269,6 +354,20 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
         transition={{ duration: 0.2 }}
         className="mx-auto max-w-4xl px-4 sm:px-6 py-10 space-y-8"
       >
+        <WrongQuestionsSummaryModal
+          isOpen={showWrongSummaryModal}
+          contextLabel={
+            isWrongRetryMode
+              ? `${examPaper.chapterTitle} Exam — Wrong Questions Retry`
+              : `${examPaper.chapterTitle} Comprehensive Exam`
+          }
+          totalQuestions={finalResult.total}
+          wrongItems={wrongSummaryItems}
+          showPinyin={showPinyin}
+          onRetryWrong={handleRetryWrongQuestions}
+          onClose={() => setShowWrongSummaryModal(false)}
+        />
+
         {/* Final Score Hero Card */}
         <div className="neo-frame rounded-xl p-7 sm:p-9 bg-white dark:bg-[#1E1C1A] text-center space-y-6">
           <div className="mx-auto cinnabar-seal w-16 h-16 rounded-lg flex items-center justify-center bg-[#B91C1C]/5 dark:bg-[#EF4444]/10">
@@ -277,7 +376,11 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
 
           <div className="space-y-2">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-[#57534E] dark:text-[#A8A29E]">
-              <span>{examPaper.chapterTitle} Comprehensive Exam</span>
+              <span>
+                {isWrongRetryMode
+                  ? `${examPaper.chapterTitle} Exam — Wrong Questions Retry`
+                  : `${examPaper.chapterTitle} Comprehensive Exam`}
+              </span>
               <span aria-hidden="true">·</span>
               <span className={`px-2 py-0.5 rounded border ${band.badgeBg} ${band.tone}`}>
                 {band.label}
@@ -328,19 +431,34 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            {wrongSummaryItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowWrongSummaryModal(true)}
+                className="inline-flex items-center gap-2 px-5 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                <AlertCircle className="w-4 h-4" />
+                <span>Wrong Questions Summary ({wrongSummaryItems.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleRetake}
-              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-sm font-bold transition-colors"
+              className={`inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                wrongSummaryItems.length > 0
+                  ? 'border border-[#B91C1C]/35 dark:border-[#EF4444]/40 bg-[#B91C1C]/8 dark:bg-[#EF4444]/12 text-[#B91C1C] dark:text-[#EF4444] hover:bg-[#B91C1C]/15'
+                  : 'bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white'
+              }`}
             >
               <RotateCcw className="w-4 h-4" />
-              <span>Retake Chapter Exam</span>
+              <span>{isWrongRetryMode ? 'Retake Full Chapter Exam' : 'Retake Chapter Exam'}</span>
             </button>
 
             <button
               type="button"
               onClick={onExit}
-              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors"
+              className="inline-flex items-center gap-2 px-6 py-3 min-h-[46px] rounded-lg border border-[#1C1917]/15 dark:border-[#F5F2EB]/15 bg-[#F9F6F0] dark:bg-[#121110] hover:border-[#B91C1C]/40 text-sm font-bold transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back to Chapter Hub</span>
@@ -444,7 +562,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
             <div className="py-10 text-center space-y-2">
               <CheckCircle2 className="w-10 h-10 text-[#15803D] dark:text-[#22C55E] mx-auto" />
               <p className="text-base font-bold text-[#1C1917] dark:text-[#F5F2EB]">
-                Perfect 40 / 40 — Zero Mistakes!
+                Perfect {finalResult.total} / {finalResult.total} — Zero Mistakes!
               </p>
               <p className="text-xs text-[#57534E] dark:text-[#A8A29E]">
                 Switch to &ldquo;All Questions&rdquo; above if you would like to review the complete answer key.
@@ -569,7 +687,8 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
   /* ===================== SINGLE-PAGE 40-QUESTION EXAM SHEET ===================== */
   const timerUrgent = remainingSeconds <= 60;
   const timerWarning = !timerUrgent && remainingSeconds <= 5 * 60;
-  const progressPercent = Math.round((answeredCount / examPaper.totalQuestions) * 100);
+  const progressPercent =
+    totalActiveQuestions > 0 ? Math.round((answeredCount / totalActiveQuestions) * 100) : 0;
 
   return (
     <div className="pb-14">
@@ -591,7 +710,9 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
 
             <div className="min-w-0">
               <p className="text-[11px] font-bold text-[#B91C1C] dark:text-[#EF4444] uppercase tracking-wider">
-                {examPaper.chapterTitle} Exam
+                {isWrongRetryMode
+                  ? `${examPaper.chapterTitle} · Wrong Questions Retry`
+                  : `${examPaper.chapterTitle} Exam`}
               </p>
               <p className="text-xs sm:text-sm font-bold text-[#1C1917] dark:text-[#F5F2EB] truncate">
                 {examPaper.chapterSubtitle}
@@ -601,7 +722,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
 
           {/* Quick-jump Part Links (Desktop) */}
           <div className="hidden md:flex items-center gap-1.5">
-            {examPaper.parts.map((part) => {
+            {activeParts.map((part) => {
               const partAnswered = part.questions.filter((q) => Boolean(selectedAnswers[q.id])).length;
               const partComplete = partAnswered === part.questions.length;
               return (
@@ -629,7 +750,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
             >
               <ClipboardCheck className="w-4 h-4 text-[#15803D] dark:text-[#22C55E] shrink-0" />
               <span>
-                {answeredCount} / {examPaper.totalQuestions}
+                {answeredCount} / {totalActiveQuestions}
               </span>
             </div>
 
@@ -670,10 +791,15 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
               <div>
                 <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#B91C1C] dark:text-[#EF4444]">
                   <FileText className="w-3.5 h-3.5" />
-                  <span>Single-Page Comprehensive Assessment</span>
+                  <span>
+                    {isWrongRetryMode
+                      ? 'Focused Wrong-Questions Retry'
+                      : 'Single-Page Comprehensive Assessment'}
+                  </span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-bold text-[#1C1917] dark:text-[#F5F2EB]">
-                  {examPaper.chapterTitle} Exam (40 Questions)
+                  {examPaper.chapterTitle} {isWrongRetryMode ? 'Retry' : 'Exam'} ({totalActiveQuestions}{' '}
+                  {totalActiveQuestions === 1 ? 'Question' : 'Questions'})
                 </h1>
                 <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#A8A29E]">
                   {examPaper.chapterSubtitle}
@@ -683,13 +809,19 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
 
             <div className="text-xs text-[#57534E] dark:text-[#A8A29E] space-y-1 sm:text-right tabular-nums">
               <p className="font-bold text-[#1C1917] dark:text-[#F5F2EB]">Time Limit: 45 Minutes</p>
-              <p>4 Parts × 10 Questions = 40 Points</p>
-              <p>Passing Threshold: 70% (28 / 40)</p>
+              <p>
+                {activeParts.length} {activeParts.length === 1 ? 'Part' : 'Parts'} ·{' '}
+                {totalActiveQuestions} Points
+              </p>
+              <p>
+                Passing Threshold: 70% ({Math.ceil(totalActiveQuestions * 0.7)} /{' '}
+                {totalActiveQuestions})
+              </p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-[#1C1917]/10 dark:border-[#F5F2EB]/10 text-xs">
-            {examPaper.parts.map((p) => (
+            {activeParts.map((p) => (
               <button
                 key={p.partNumber}
                 type="button"
@@ -697,7 +829,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
                 className="text-left rounded-lg border border-[#1C1917]/10 dark:border-[#F5F2EB]/10 bg-[#F9F6F0]/70 dark:bg-[#141312] px-3 py-2 hover:border-[#B91C1C]/40 transition-colors"
               >
                 <span className="block font-bold text-[#B91C1C] dark:text-[#EF4444]">
-                  Part {p.romanNumeral} (10 Q)
+                  Part {p.romanNumeral} ({p.questions.length} Q)
                 </span>
                 <span className="block text-[11px] text-[#57534E] dark:text-[#A8A29E] truncate">
                   {p.title.split('—')[0].trim()}
@@ -707,8 +839,8 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
           </div>
         </div>
 
-        {/* All 4 Exam Parts Stacked on One Scrollable Page */}
-        {examPaper.parts.map((part) => {
+        {/* All Active Exam Parts Stacked on One Scrollable Page */}
+        {activeParts.map((part) => {
           const partAnswered = part.questions.filter((q) => Boolean(selectedAnswers[q.id])).length;
 
           return (
@@ -759,11 +891,11 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <h3 className="text-lg font-bold text-[#1C1917] dark:text-[#F5F2EB]">
-                Ready to Grade Your Exam?
+                {isWrongRetryMode ? 'Ready to Grade Your Retry?' : 'Ready to Grade Your Exam?'}
               </h3>
               <p className="text-xs sm:text-sm text-[#57534E] dark:text-[#A8A29E] tabular-nums">
                 You have answered <strong>{answeredCount}</strong> of{' '}
-                <strong>{examPaper.totalQuestions}</strong> questions. Time remaining:{' '}
+                <strong>{totalActiveQuestions}</strong> questions. Time remaining:{' '}
                 <strong>{formatCountdown(remainingSeconds)}</strong>.
               </p>
             </div>
