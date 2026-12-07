@@ -1172,6 +1172,10 @@
         gap: 20px;
       }
 
+      .modal-body > * {
+        flex-shrink: 0;
+      }
+
       .modal-footer {
         display: flex;
         flex-wrap: wrap;
@@ -1950,6 +1954,7 @@
       #reportModalBackdrop .modal-body {
         min-width: 0;
         overflow-x: hidden;
+        overflow-y: auto;
       }
 
       #reportModalBackdrop .kpi-grid-5,
@@ -1958,13 +1963,24 @@
       #reportModalBackdrop .panel-header > * {
         min-width: 0;
         max-width: 100%;
+        flex-shrink: 0;
+      }
+
+      #reportModalBackdrop .panel-surface {
+        overflow: hidden;
       }
 
       #reportModalBackdrop .table-scroll {
+        display: block;
         width: 100%;
         max-width: 100%;
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
+      }
+
+      #reportModalBackdrop #reportChaptersBody tr,
+      #reportModalBackdrop #reportChaptersBody td {
+        visibility: visible;
       }
 
       @media (max-width: 640px) {
@@ -3719,11 +3735,21 @@
         }
 
         function parseJsonSafe(raw, fallback) {
-          if (!raw) return fallback;
+          if (raw === null || raw === undefined || raw === '') return fallback;
           if (typeof raw === 'object') return raw;
-          if (typeof raw === 'string' && raw.trim()) {
+          if (typeof raw === 'string') {
+            var trimmed = raw.trim().replace(/^'+/, '');
+            if (!trimmed) return fallback;
             try {
-              return JSON.parse(raw);
+              var parsed = JSON.parse(trimmed);
+              if (typeof parsed === 'string' && parsed.trim()) {
+                try {
+                  return JSON.parse(parsed.trim());
+                } catch (eInner) {
+                  return parsed;
+                }
+              }
+              return parsed;
             } catch (e) {
               return fallback;
             }
@@ -3846,7 +3872,7 @@
           if (acc >= 70) {
             return { label: 'Developing', tone: 'tone-amber', barClass: 'amber' };
           }
-          return { label: 'High Mistakes · Needs Review', tone: 'tone-crimson', barClass: 'crimson' };
+          return { label: 'Needs Review', tone: 'tone-crimson', barClass: 'crimson' };
         }
 
         function loadLocallyRegisteredStudents() {
@@ -3881,29 +3907,61 @@
         function parseChaptersBreakdown(raw) {
           var parsed = parseJsonSafe(raw, []);
           var byId = {};
+
+          function mergeChapterEntry(cid, entry) {
+            if (!(cid >= 1 && cid <= 15) || !entry || typeof entry !== 'object') return;
+            var s = Math.max(0, Number(entry.solved !== undefined ? entry.solved : (entry.total || 0)) || 0);
+            var c = Math.max(0, Number(entry.correct || 0) || 0);
+            var w =
+              entry.wrong !== undefined && entry.wrong !== '' && entry.wrong !== null
+                ? Math.max(0, Number(entry.wrong) || 0)
+                : (entry.mistakes !== undefined && entry.mistakes !== '' && entry.mistakes !== null
+                  ? Math.max(0, Number(entry.mistakes) || 0)
+                  : Math.max(0, s - c));
+            if (s < c + w) s = c + w;
+            if (c > s) c = s;
+
+            var prev = byId[cid];
+            if (prev) {
+              var nextSolved = prev.solved + s;
+              var nextCorrect = prev.correct + c;
+              var nextWrong = prev.wrong + w;
+              if (nextSolved < nextCorrect + nextWrong) nextSolved = nextCorrect + nextWrong;
+              byId[cid] = { chapterId: cid, solved: nextSolved, correct: nextCorrect, wrong: nextWrong };
+            } else {
+              byId[cid] = { chapterId: cid, solved: s, correct: c, wrong: w };
+            }
+          }
+
           if (Array.isArray(parsed)) {
-            parsed.forEach(function (entry) {
-              if (!entry) return;
-              var cid = Number(entry.chapterId || entry.id || 0);
-              if (cid >= 1 && cid <= 15) {
-                var s = Math.max(0, Number(entry.solved || 0));
-                var c = Math.max(0, Math.min(s, Number(entry.correct || 0)));
-                var w = entry.wrong !== undefined && entry.wrong !== '' ? Math.max(0, Number(entry.wrong)) : Math.max(0, s - c);
-                byId[cid] = { chapterId: cid, solved: s, correct: c, wrong: w };
-              }
+            parsed.forEach(function (entry, idx) {
+              if (!entry || typeof entry !== 'object') return;
+              var cid =
+                extractChapterNumber(entry.chapterId) ||
+                extractChapterNumber(entry.chapter_id) ||
+                extractChapterNumber(entry.chapterNum) ||
+                extractChapterNumber(entry.chapter) ||
+                extractChapterNumber(entry.lesson) ||
+                extractChapterNumber(entry.title) ||
+                extractChapterNumber(entry.id) ||
+                (idx >= 0 && idx < 15 ? idx + 1 : 0);
+              mergeChapterEntry(cid, entry);
             });
           } else if (parsed && typeof parsed === 'object') {
             Object.keys(parsed).forEach(function (k) {
-              var cid = Number(k);
               var entry = parsed[k];
-              if (cid >= 1 && cid <= 15 && entry) {
-                var s = Math.max(0, Number(entry.solved || 0));
-                var c = Math.max(0, Math.min(s, Number(entry.correct || 0)));
-                var w = entry.wrong !== undefined && entry.wrong !== '' ? Math.max(0, Number(entry.wrong)) : Math.max(0, s - c);
-                byId[cid] = { chapterId: cid, solved: s, correct: c, wrong: w };
-              }
+              if (!entry || typeof entry !== 'object') return;
+              var cid =
+                extractChapterNumber(k) ||
+                extractChapterNumber(entry.chapterId) ||
+                extractChapterNumber(entry.chapter) ||
+                extractChapterNumber(entry.lesson) ||
+                extractChapterNumber(entry.id) ||
+                0;
+              mergeChapterEntry(cid, entry);
             });
           }
+
           var out = [];
           for (var c = 1; c <= 15; c++) {
             out.push(byId[c] || { chapterId: c, solved: 0, correct: 0, wrong: 0 });
@@ -3912,32 +3970,27 @@
         }
 
         function parseChapterExamResults(rawVal) {
-          var parsed = null;
-          if (Array.isArray(rawVal)) {
-            parsed = rawVal;
-          } else if (typeof rawVal === 'string' && rawVal.trim()) {
-            try {
-              parsed = JSON.parse(rawVal);
-            } catch (e) {
-              parsed = null;
-            }
-          }
+          var parsed = parseJsonSafe(rawVal, null);
           if (!Array.isArray(parsed)) return [];
           return parsed
-            .filter(function (item) {
-              return item && Number(item.chapterId || 0) >= 1 && Number(item.total || 0) > 0;
-            })
             .map(function (item) {
-              var score = Math.max(0, Number(item.score || 0));
-              var total = Math.max(1, Number(item.total || 40));
+              if (!item || typeof item !== 'object') return null;
+              var chId =
+                extractChapterNumber(item.chapterId) ||
+                extractChapterNumber(item.chapter) ||
+                extractChapterNumber(item.lesson) ||
+                extractChapterNumber(item.chapterTitle);
+              var total = Math.max(0, Number(item.total || 0));
+              if (!chId || total <= 0) return null;
+              var score = Math.max(0, Math.min(total, Number(item.score || 0)));
               var pct =
                 item.percentage !== undefined && item.percentage !== ''
                   ? Math.max(0, Math.min(100, Math.round(Number(item.percentage))))
                   : Math.round((score / total) * 100);
               return {
                 id: String(item.id || ''),
-                chapterId: Number(item.chapterId),
-                chapterTitle: String(item.chapterTitle || ('Chapter ' + item.chapterId)),
+                chapterId: chId,
+                chapterTitle: String(item.chapterTitle || ('Chapter ' + chId + ' Exam')),
                 score: score,
                 total: total,
                 percentage: pct,
@@ -3945,7 +3998,8 @@
                 durationSeconds: Math.max(0, Number(item.durationSeconds || 0)),
                 completedAt: String(item.completedAt || '')
               };
-            });
+            })
+            .filter(Boolean);
         }
 
         function parseFinalExamResults(raw) {
@@ -4004,11 +4058,13 @@
                 ? Math.round((correct / solved) * 100)
                 : 0;
 
+          var codeTrimmed = String(row.studentCode || row.code || '').replace(/^'+/, '').trim();
+          var idTrimmed = String(row.studentId || row.id || '').replace(/^'+/, '').trim();
           return {
-            uid: String(row.studentId || row.studentCode || 'row-' + idx),
-            studentId: String(row.studentId || row.studentCode || ''),
-            studentName: String(row.studentName || 'Unnamed Student').trim(),
-            studentCode: String(row.studentCode || '—').trim(),
+            uid: codeTrimmed || idTrimmed || ('row-' + idx),
+            studentId: idTrimmed || codeTrimmed,
+            studentName: String(row.studentName || row.name || 'Unnamed Student').replace(/^'+/, '').trim(),
+            studentCode: codeTrimmed || '—',
             totalSolved: solved,
             correctCount: correct,
             wrongCount: wrong,
@@ -4968,7 +5024,7 @@
 
         /* ===================== Granular Analytics Model (Results, Exams, WrongLog) ===================== */
         function normalizeCodeKey(code) {
-          var s = String(code || '').trim().replace(/\s+/g, '').toUpperCase();
+          var s = String(code || '').replace(/^'+/, '').trim().replace(/\s+/g, '').toUpperCase();
           if (!s || s === '—' || s === '-' || s === 'N/A' || s === 'NULL' || s === 'UNDEFINED') return '';
           return s;
         }
@@ -4978,13 +5034,14 @@
         }
 
         function normalizeNameKey(name) {
-          var s = String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+          var s = String(name || '').replace(/^'+/, '').trim().replace(/\s+/g, ' ').toLowerCase();
           if (!s || s === '—' || s === '-' || s === 'unnamed student' || s === 'n/a') return '';
           return s;
         }
 
         function normalizeTitleLookupText(str) {
           return String(str || '')
+            .replace(/^'+/, '')
             .toLowerCase()
             .replace(/[’'`]/g, '')
             .replace(/[^\u4e00-\u9fffa-z0-9]+/g, ' ')
@@ -5032,7 +5089,15 @@
             var intVal = Math.floor(label);
             return intVal === label && intVal >= 1 && intVal <= 15 ? intVal : null;
           }
-          var str = String(label).trim();
+          if (typeof label === 'object') {
+            return (
+              extractChapterNumber(label.chapterId) ||
+              extractChapterNumber(label.chapter) ||
+              extractChapterNumber(label.lesson) ||
+              extractChapterNumber(label.id)
+            );
+          }
+          var str = String(label).replace(/^'+/, '').trim();
           if (!str) return null;
 
           // Ignore multi-chapter ranges / full-course scopes (e.g. "All 15 Chapters", "Chapters 1-5", "Chapters 1, 2")
@@ -5052,10 +5117,17 @@
           }
 
           // Explicit English or Chinese prefix: "Chapter 3", "Ch. 3", "Lesson 03", "Unit 3", "第3课", "第 3 課"
-          var prefixed = str.match(/(?:^|[\s([\-–—:])(?:chapters?|ch\.?|lessons?|les\.?|unit|第)\s*0*(\d{1,2})(?:\s*[课課章])?(?=$|[\s)\].,:\-–—/|]|$)/i);
+          var prefixed = str.match(/(?:^|[\s([\-–—:·])(?:chapters?|ch\.?|lessons?|les\.?|unit|第)\s*0*(\d{1,2})(?:\s*[课課章])?(?=$|[\s(\)\].,:\-–—/|·]|$)/i);
           if (prefixed) {
             var n = Number(prefixed[1]);
             return n >= 1 && n <= 15 ? n : null;
+          }
+
+          // Numeric Chinese lesson suffix without 第 (e.g. "3课", "05课", "12章")
+          var zhSuffix = str.match(/(?:^|[\s([\-–—:·])0*(\d{1,2})\s*[课課章](?=$|[\s(\)\].,:\-–—/|·]|$)/);
+          if (zhSuffix) {
+            var zn = Number(zhSuffix[1]);
+            return zn >= 1 && zn <= 15 ? zn : null;
           }
 
           // Compact shorthand like "C1", "CH04", "L12", "L-3"
@@ -5472,21 +5544,34 @@
                 if (!entry || typeof entry !== 'object') return;
                 var cid =
                   extractChapterNumber(entry.chapterId) ||
+                  extractChapterNumber(entry.chapter_id) ||
+                  extractChapterNumber(entry.chapterNum) ||
+                  extractChapterNumber(entry.chapter) ||
                   extractChapterNumber(entry.lesson) ||
+                  extractChapterNumber(entry.title) ||
                   extractChapterNumber(entry.id) ||
-                  (idx + 1);
+                  (idx >= 0 && idx < 15 ? idx + 1 : 0);
                 if (cid >= 1 && cid <= 15) {
-                  var lsSolved = Math.max(0, Number(entry.solved || 0));
-                  var lsCorrect = Math.max(0, Math.min(lsSolved, Number(entry.correct || 0)));
+                  var lsSolved = Math.max(0, Number(entry.solved !== undefined ? entry.solved : (entry.total || 0)) || 0);
+                  var lsCorrect = Math.max(0, Number(entry.correct || 0) || 0);
                   var lsWrong =
-                    entry.wrong !== undefined && entry.wrong !== ''
-                      ? Math.max(0, Number(entry.wrong))
-                      : Math.max(0, lsSolved - lsCorrect);
-                  legacyByChapter[cid] = {
-                    solved: Math.max(lsSolved, lsCorrect + lsWrong),
-                    correct: lsCorrect,
-                    wrong: lsWrong
-                  };
+                    entry.wrong !== undefined && entry.wrong !== '' && entry.wrong !== null
+                      ? Math.max(0, Number(entry.wrong) || 0)
+                      : (entry.mistakes !== undefined && entry.mistakes !== '' && entry.mistakes !== null
+                        ? Math.max(0, Number(entry.mistakes) || 0)
+                        : Math.max(0, lsSolved - lsCorrect));
+                  if (lsSolved < lsCorrect + lsWrong) lsSolved = lsCorrect + lsWrong;
+                  if (lsCorrect > lsSolved) lsCorrect = lsSolved;
+                  var prevLeg = legacyByChapter[cid];
+                  if (prevLeg) {
+                    var sumSolved = prevLeg.solved + lsSolved;
+                    var sumCorrect = prevLeg.correct + lsCorrect;
+                    var sumWrong = prevLeg.wrong + lsWrong;
+                    if (sumSolved < sumCorrect + sumWrong) sumSolved = sumCorrect + sumWrong;
+                    legacyByChapter[cid] = { solved: sumSolved, correct: sumCorrect, wrong: sumWrong };
+                  } else {
+                    legacyByChapter[cid] = { solved: lsSolved, correct: lsCorrect, wrong: lsWrong };
+                  }
                 }
               });
             }
@@ -5512,7 +5597,9 @@
               if (solved < correct + wrong) {
                 solved = correct + wrong;
               }
-              if (solved > 0) chaptersSet[chId] = true;
+              if (solved > 0 || cr.activities > 0 || ce.count > 0 || cwCount > 0) {
+                chaptersSet[chId] = true;
+              }
 
               var acc = solved > 0 ? Math.max(0, Math.min(100, Math.round((correct / solved) * 100))) : 0;
               var bestPct = Math.max(cr.bestPct, ce.bestPct, solved > 0 ? acc : -1);
@@ -6159,16 +6246,50 @@
                 };
               });
 
-          var populatedLessons = lessonStatsList.filter(function (ls) {
-            return ls && (ls.solved > 0 || ls.correct > 0 || ls.wrong > 0);
-          });
+          var populatedLessons = lessonStatsList
+            .map(function (ls, idx) {
+              if (!ls || typeof ls !== 'object') return null;
+              var chId =
+                extractChapterNumber(ls.chapterId) ||
+                extractChapterNumber(ls.chapter) ||
+                extractChapterNumber(ls.lesson) ||
+                (idx + 1);
+              if (!(chId >= 1 && chId <= 15)) return null;
+              var solved = Math.max(0, Number(ls.solved || 0));
+              var correct = Math.max(0, Number(ls.correct || 0));
+              var wrong = Math.max(
+                0,
+                ls.wrong !== undefined && ls.wrong !== '' ? Number(ls.wrong) : Math.max(0, solved - correct)
+              );
+              if (solved < correct + wrong) solved = correct + wrong;
+              if (correct > solved) correct = solved;
+              var hasActivity =
+                solved > 0 ||
+                correct > 0 ||
+                wrong > 0 ||
+                (ls.activitiesCount || 0) > 0 ||
+                (ls.examsCount || 0) > 0;
+              if (!hasActivity) return null;
+              return {
+                chapterId: chId,
+                solved: solved,
+                correct: correct,
+                wrong: wrong,
+                accuracy: solved > 0 ? Math.max(0, Math.min(100, Math.round((correct / solved) * 100))) : 0
+              };
+            })
+            .filter(Boolean)
+            .sort(function (a, b) { return a.chapterId - b.chapterId; });
 
           var solvedCount = profile ? profile.questionsSolved : student.totalSolved;
+          var correctTotalCount = profile ? profile.correctCount : student.correctCount;
           var wrongCount = profile ? profile.wrongCount : student.wrongCount;
           var accPct = profile ? profile.accuracyPercent : student.accuracyPercent;
           var studyMs = profile ? profile.studyTimeMs : (student.activeMinutes || 0) * 60000;
           var chaptersPracticed = populatedLessons.length;
           var lastActiveVal = profile ? profile.lastActive : student.lastActive;
+          var studentExams = profile ? profile.exams : [];
+          var frequentMistakes = profile ? profile.frequentMistakes : [];
 
           var grade = getOverallGrade(accPct, solvedCount);
           var chSum = formatChaptersSummary(student.unlockedAccess);
@@ -6188,26 +6309,23 @@
           elReportSolved.textContent = solvedCount + ' / ' + wrongCount;
           elReportHours.textContent = formatStudyDurationCompact(studyMs);
 
-          // Lesson-by-lesson accuracy (Chapters 1–15): render populated chapter rows only (no empty rows)
-          if (populatedLessons.length === 0) {
-            elReportChaptersBody.innerHTML =
-              '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:16px">No chapter drills or exams recorded for this student yet.</td></tr>';
-          } else {
+          // Lesson-by-lesson accuracy (Chapters 1–15): always render populated chapter rows or summary fallback
+          if (populatedLessons.length > 0) {
             elReportChaptersBody.innerHTML = populatedLessons.map(function (ls) {
-              var chId = extractChapterNumber(ls.chapterId) || 1;
+              var chId = ls.chapterId;
               var meta = CHAPTERS_META[chId - 1] || { id: chId, ar: 'Chapter ' + chId, lessonZh: '第' + chId + '课' };
-              var solved = Math.max(ls.solved || 0, (ls.correct || 0) + (ls.wrong || 0));
-              var correct = Math.max(0, Math.min(solved, ls.correct || 0));
-              var wrong = Math.max(0, ls.wrong !== undefined ? ls.wrong : (solved - correct));
-              var acc = solved > 0 ? Math.max(0, Math.min(100, Math.round((correct / solved) * 100))) : 0;
+              var solved = ls.solved;
+              var correct = ls.correct;
+              var wrong = ls.wrong;
+              var acc = ls.accuracy;
               var ev = getChapterEvaluation(acc, solved);
               var barClass = acc >= 85 ? 'jade' : acc >= 70 ? 'amber' : 'crimson';
               return (
                 '<tr>' +
                 '<td><strong>' + escapeHtml(meta.ar) + '</strong> <span style="color:var(--ink-muted);font-size:12px" class="font-hanzi">' + escapeHtml(meta.lessonZh) + '</span></td>' +
-                '<td class="tabular-nums">' + solved + '</td>' +
-                '<td class="tabular-nums tone-jade">' + correct + '</td>' +
-                '<td class="tabular-nums tone-crimson">' + wrong + '</td>' +
+                '<td class="tabular-nums"><strong>' + solved + '</strong></td>' +
+                '<td class="tabular-nums tone-jade"><strong>' + correct + '</strong></td>' +
+                '<td class="tabular-nums tone-crimson"><strong>' + wrong + '</strong></td>' +
                 '<td class="tabular-nums">' +
                 '<div class="progress-inline">' +
                 '<div class="progress-track"><div class="progress-fill ' + barClass + '" style="width:' + acc + '%"></div></div>' +
@@ -6218,10 +6336,33 @@
                 '</tr>'
               );
             }).join('');
+          } else if (solvedCount > 0 || wrongCount > 0 || studentExams.length > 0 || frequentMistakes.length > 0) {
+            var fbSolved = Math.max(solvedCount, (correctTotalCount || 0) + (wrongCount || 0));
+            var fbCorrect = Math.max(0, Math.min(fbSolved, correctTotalCount || Math.max(0, fbSolved - (wrongCount || 0))));
+            var fbWrong = Math.max(0, wrongCount || Math.max(0, fbSolved - fbCorrect));
+            var fbAcc = fbSolved > 0 ? Math.max(0, Math.min(100, Math.round((fbCorrect / fbSolved) * 100))) : 0;
+            var fbEv = getChapterEvaluation(fbAcc, fbSolved);
+            var fbBarClass = fbAcc >= 85 ? 'jade' : fbAcc >= 70 ? 'amber' : 'crimson';
+            elReportChaptersBody.innerHTML =
+              '<tr>' +
+              '<td><strong>Mixed / Unassigned Activity</strong> <span style="color:var(--ink-muted);font-size:12px">Summary &amp; General Drills</span></td>' +
+              '<td class="tabular-nums"><strong>' + fbSolved + '</strong></td>' +
+              '<td class="tabular-nums tone-jade"><strong>' + fbCorrect + '</strong></td>' +
+              '<td class="tabular-nums tone-crimson"><strong>' + fbWrong + '</strong></td>' +
+              '<td class="tabular-nums">' +
+              '<div class="progress-inline">' +
+              '<div class="progress-track"><div class="progress-fill ' + fbBarClass + '" style="width:' + fbAcc + '%"></div></div>' +
+              '<strong class="' + fbEv.tone + '" style="min-width:36px">' + (fbSolved > 0 ? fbAcc + '%' : '—') + '</strong>' +
+              '</div>' +
+              '</td>' +
+              '<td class="' + fbEv.tone + '" style="font-weight:700;font-size:12.5px;white-space:nowrap">' + escapeHtml(fbEv.label) + '</td>' +
+              '</tr>';
+          } else {
+            elReportChaptersBody.innerHTML =
+              '<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:16px">No chapter drills or exams recorded for this student yet.</td></tr>';
           }
 
           // Unified Exams History (Chapter & Final)
-          var studentExams = profile ? profile.exams : [];
           if (elReportAllExamsMeta && elReportAllExamsBody) {
             elReportAllExamsMeta.textContent =
               studentExams.length + ' exam' + (studentExams.length === 1 ? '' : 's') + ' recorded';
@@ -6248,7 +6389,6 @@
           }
 
           // Frequent Mistakes from WrongLog
-          var frequentMistakes = profile ? profile.frequentMistakes : [];
           if (elReportWrongLogMeta && elReportWrongLogBody) {
             var totalMistakeEvents = profile ? profile.totalWrongLogged : 0;
             elReportWrongLogMeta.textContent =
