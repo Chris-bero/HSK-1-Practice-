@@ -20,6 +20,14 @@
  * (`getBroadcast` / `setBroadcast`) without touching student rows.
  */
 
+/**
+ * Configurable Teacher Master Password (`TEACHER_KEY`).
+ * Change this value before deploying your Google Apps Script Web App,
+ * or optionally set a Script Property named `TEACHER_MASTER_KEY` to override it.
+ */
+var TEACHER_KEY = 'EBRX';
+
+var TEACHER_KEY_PROPERTY = 'TEACHER_MASTER_KEY';
 var BROADCAST_PROPERTY_KEY = 'TEACHER_BROADCAST_JSON';
 var PORTAL_SETTINGS_PROPERTY_KEY = 'PORTAL_SETTINGS_JSON';
 var DEFAULT_INITIAL_ALLOWED_CHAPTERS = [1];
@@ -39,12 +47,16 @@ var STUDENTS_HEADERS = [
   'hskMockResults',
   'hskPatternStats',
   'unlockedAccess',
-  'boundDeviceId'
+  'boundDeviceId',
+  'status'
 ];
 
 var TAB_RESULTS = 'Results';
 var TAB_EXAMS = 'Exams';
 var TAB_WRONG_LOG = 'WrongLog';
+var TAB_CURRICULUM = 'Curriculum';
+
+var CURRICULUM_HEADERS = ['chapter', 'payload_json'];
 
 var RESULTS_HEADERS = [
   'ts',
@@ -158,6 +170,382 @@ function normalizeCodeCompact_(codeVal) {
   return String(codeVal || '').trim().replace(/\s+/g, '').toLowerCase();
 }
 
+function normalizeName_(nameVal) {
+  return String(nameVal || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeStudentStatus_(statusVal) {
+  var raw = String(statusVal === null || statusVal === undefined ? '' : statusVal).trim();
+  if (!raw) return 'Active';
+  var lower = raw.toLowerCase();
+  if (lower === 'active') return 'Active';
+  if (lower === 'banned' || lower === 'ban') return 'Banned';
+  if (lower === 'inactive' || lower === 'suspended' || lower === 'disabled') return 'Inactive';
+  return raw;
+}
+
+function constantTimeEquals_(a, b) {
+  var strA = String(a || '');
+  var strB = String(b || '');
+  if (strA.length !== strB.length) return false;
+  var diff = 0;
+  for (var i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function getEffectiveTeacherKey_() {
+  try {
+    var propKey = PropertiesService.getScriptProperties().getProperty(TEACHER_KEY_PROPERTY);
+    if (propKey && String(propKey).trim()) {
+      return String(propKey).trim();
+    }
+  } catch (eProp) {
+    // Fallback to configured TEACHER_KEY constant
+  }
+  return String(TEACHER_KEY || '').trim();
+}
+
+function isTeacherAuthorized_(suppliedKey) {
+  var expected = getEffectiveTeacherKey_();
+  var provided = String(suppliedKey === null || suppliedKey === undefined ? '' : suppliedKey).trim();
+  if (!expected || !provided) return false;
+  return constantTimeEquals_(provided, expected);
+}
+
+function jsonOutput_(payload) {
+  return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(
+    ContentService.MimeType.JSON
+  );
+}
+
+function unauthorizedTeacherResponse_(includeEmptyLists) {
+  var body = {
+    ok: false,
+    unauthorized: true,
+    error: 'Unauthorized: Valid teacherKey is required.'
+  };
+  if (includeEmptyLists) {
+    body.students = [];
+    body.results = [];
+    body.exams = [];
+    body.wrongLog = [];
+  }
+  return jsonOutput_(body);
+}
+
+function ensureStudentsHeaders_(sheet) {
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(STUDENTS_HEADERS);
+    return;
+  }
+  var lastCol = sheet.getLastColumn();
+  if (lastCol < STUDENTS_HEADERS.length) {
+    for (var col = lastCol + 1; col <= STUDENTS_HEADERS.length; col++) {
+      sheet.getRange(1, col).setValue(STUDENTS_HEADERS[col - 1]);
+    }
+  }
+}
+
+function parseAccessCell_(rawAccess) {
+  var fallback = {
+    chapters: DEFAULT_INITIAL_ALLOWED_CHAPTERS.slice(),
+    intlMocks: [],
+    arabicMocks: [],
+    patterns: []
+  };
+  if (!rawAccess) return fallback;
+  var obj = rawAccess;
+  if (typeof rawAccess === 'string') {
+    var trimmed = rawAccess.trim();
+    if (!trimmed) return fallback;
+    try {
+      obj = JSON.parse(trimmed);
+    } catch (eParse) {
+      return fallback;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return fallback;
+  var chapters = [];
+  if (typeof obj.chapters === 'string' && obj.chapters.trim().toUpperCase() === 'ALL') {
+    for (var c = 1; c <= 15; c++) chapters.push(c);
+  } else if (Array.isArray(obj.chapters)) {
+    var seen = {};
+    for (var i = 0; i < obj.chapters.length; i++) {
+      var n = Number(obj.chapters[i]);
+      if (n >= 1 && n <= 15 && Math.floor(n) === n && !seen[n]) {
+        seen[n] = true;
+        chapters.push(n);
+      }
+    }
+    chapters.sort(function (a, b) { return a - b; });
+  } else {
+    chapters = DEFAULT_INITIAL_ALLOWED_CHAPTERS.slice();
+  }
+  return {
+    chapters: chapters,
+    intlMocks: [],
+    arabicMocks: [],
+    patterns: []
+  };
+}
+
+function findStudentRowByIdOrCode_(existingRows, idVal, codeVal) {
+  var targetId = String(idVal || '').trim();
+  var targetIdCompact = normalizeCodeCompact_(idVal);
+  var targetCodeCompact = normalizeCodeCompact_(codeVal);
+  for (var idx = 1; idx < existingRows.length; idx++) {
+    var rId = String(existingRows[idx][0] || '').trim();
+    var rIdCompact = normalizeCodeCompact_(rId);
+    var rCodeCompact = normalizeCodeCompact_(existingRows[idx][2]);
+    if (
+      (targetId && rId === targetId) ||
+      (targetIdCompact && (rIdCompact === targetIdCompact || rCodeCompact === targetIdCompact)) ||
+      (targetCodeCompact && (rCodeCompact === targetCodeCompact || rIdCompact === targetCodeCompact))
+    ) {
+      return idx + 1;
+    }
+  }
+  return -1;
+}
+
+function handleStudentLogin_(ss, nameInput, codeInput, deviceIdInput, requireNameMatch) {
+  var cleanName = normalizeName_(nameInput);
+  var cleanCode = normalizeCodeCompact_(codeInput);
+  var cleanDevice = String(deviceIdInput || '').trim();
+
+  if (!cleanCode) {
+    return {
+      ok: false,
+      notFound: true,
+      error: 'Please enter your access code.'
+    };
+  }
+  if (requireNameMatch && !cleanName) {
+    return {
+      ok: false,
+      notFound: true,
+      error: 'Please enter both your student name and access code.'
+    };
+  }
+  if (!cleanDevice) {
+    return {
+      ok: false,
+      deviceLocked: true,
+      error: 'Missing device fingerprint. Please refresh the page and try again.'
+    };
+  }
+
+  var sheet = getStudentsSheet(ss);
+  ensureStudentsHeaders_(sheet);
+  var existingRows = sheet.getDataRange().getValues();
+  var matchedIdx = -1;
+
+  for (var idx = 1; idx < existingRows.length; idx++) {
+    var row = existingRows[idx];
+    var rId = String(row[0] || '').trim();
+    var rName = String(row[1] || '').trim();
+    var rCode = String(row[2] || '').trim();
+    if (!rCode && !rId) continue;
+
+    var codeMatches =
+      normalizeCodeCompact_(rCode) === cleanCode || normalizeCodeCompact_(rId) === cleanCode;
+    if (!codeMatches) continue;
+
+    if (requireNameMatch) {
+      var nameMatches =
+        normalizeName_(rName) === cleanName || normalizeName_(rId) === cleanName;
+      if (!nameMatches) continue;
+    }
+
+    matchedIdx = idx;
+    break;
+  }
+
+  if (matchedIdx === -1) {
+    return {
+      ok: false,
+      notFound: true,
+      error: 'Invalid student name or access code.'
+    };
+  }
+
+  var matchedRow = existingRows[matchedIdx];
+  var rowNumber = matchedIdx + 1;
+  var statusVal = normalizeStudentStatus_(matchedRow[15]);
+
+  if (statusVal !== 'Active') {
+    return {
+      ok: false,
+      banned: true,
+      status: statusVal,
+      error: 'This student account is currently suspended or deactivated. Please contact your instructor.'
+    };
+  }
+
+  var boundDevices = parseBoundDeviceIds_(matchedRow[14]);
+  if (boundDevices.indexOf(cleanDevice) === -1) {
+    if (boundDevices.length >= MAX_BOUND_DEVICES) {
+      return {
+        ok: false,
+        deviceLocked: true,
+        maxDevices: MAX_BOUND_DEVICES,
+        error:
+          'This access code has reached the maximum limit of ' +
+          MAX_BOUND_DEVICES +
+          ' bound devices. Please contact your instructor to reset your device bindings.'
+      };
+    }
+    boundDevices.push(cleanDevice);
+    var updatedBoundStr = serializeBoundDeviceIds_(boundDevices);
+    sheet.getRange(rowNumber, 15).setValue(updatedBoundStr);
+  }
+
+  var finalBoundStr = serializeBoundDeviceIds_(boundDevices);
+  var parsedAccess = parseAccessCell_(matchedRow[13]);
+
+  return {
+    ok: true,
+    status: 'Active',
+    unlockedAccess: parsedAccess,
+    allowedChapters: parsedAccess.chapters.slice(),
+    boundDeviceId: finalBoundStr,
+    boundDevices: boundDevices,
+    student: {
+      studentId: String(matchedRow[0] || matchedRow[2] || ''),
+      studentName: String(matchedRow[1] || ''),
+      studentCode: String(matchedRow[2] || ''),
+      status: 'Active',
+      unlockedAccess: parsedAccess,
+      allowedChapters: parsedAccess.chapters.slice(),
+      boundDeviceId: finalBoundStr,
+      boundDevices: boundDevices
+    }
+  };
+}
+
+/**
+ * Verifies that an incoming score/exam/progress submission comes from an existing
+ * student whose status is 'Active' AND whose deviceId matches a bound device in Column 15.
+ */
+function verifyActiveStudentSubmission_(existingRows, codeInput, deviceInput) {
+  var compactCode = normalizeCodeCompact_(codeInput);
+  var cleanDevice = String(deviceInput || '').trim();
+
+  if (!compactCode || !cleanDevice) {
+    return {
+      ok: false,
+      unauthorized: true,
+      error: 'Rejected: missing student code or bound device fingerprint.'
+    };
+  }
+
+  var rowIdx = findStudentRowByIdOrCode_(existingRows, '', codeInput);
+  if (rowIdx <= 1) {
+    return {
+      ok: false,
+      unauthorized: true,
+      error: 'Rejected: unrecognized student code.'
+    };
+  }
+
+  var row = existingRows[rowIdx - 1];
+  var statusVal = normalizeStudentStatus_(row[15]);
+  if (statusVal !== 'Active') {
+    return {
+      ok: false,
+      banned: true,
+      unauthorized: true,
+      error: 'Rejected: student account is not Active.'
+    };
+  }
+
+  var boundDevices = parseBoundDeviceIds_(row[14]);
+  if (boundDevices.indexOf(cleanDevice) === -1) {
+    return {
+      ok: false,
+      deviceMismatch: true,
+      unauthorized: true,
+      error: 'Rejected: device fingerprint is not bound to this student code.'
+    };
+  }
+
+  return {
+    ok: true,
+    rowIndex: rowIdx,
+    row: row
+  };
+}
+
+function collectSubmissionIdentityPairs_(payload) {
+  var pairs = [];
+  var fallbackCode = payload.code || payload.studentCode || '';
+  var fallbackDevice = payload.device || payload.deviceId || '';
+  if (fallbackCode || fallbackDevice) {
+    pairs.push({ code: fallbackCode, device: fallbackDevice });
+  }
+  if (payload.resultEntry && typeof payload.resultEntry === 'object') {
+    pairs.push({
+      code: payload.resultEntry.code || payload.resultEntry.studentCode || fallbackCode,
+      device: payload.resultEntry.device || payload.resultEntry.deviceId || fallbackDevice
+    });
+  }
+  if (payload.examEntry && typeof payload.examEntry === 'object') {
+    pairs.push({
+      code: payload.examEntry.code || payload.examEntry.studentCode || fallbackCode,
+      device: payload.examEntry.device || payload.examEntry.deviceId || fallbackDevice
+    });
+  }
+  if (Array.isArray(payload.results)) {
+    for (var i = 0; i < payload.results.length; i++) {
+      var r = payload.results[i];
+      if (r && typeof r === 'object') {
+        pairs.push({
+          code: r.code || r.studentCode || fallbackCode,
+          device: r.device || r.deviceId || fallbackDevice
+        });
+      }
+    }
+  }
+  if (Array.isArray(payload.exams)) {
+    for (var j = 0; j < payload.exams.length; j++) {
+      var x = payload.exams[j];
+      if (x && typeof x === 'object') {
+        pairs.push({
+          code: x.code || x.studentCode || fallbackCode,
+          device: x.device || x.deviceId || fallbackDevice
+        });
+      }
+    }
+  }
+  return pairs;
+}
+
+function verifyAllSubmissionPairs_(existingRows, payload) {
+  var pairs = collectSubmissionIdentityPairs_(payload);
+  if (pairs.length === 0) {
+    return {
+      ok: false,
+      unauthorized: true,
+      error: 'Rejected: missing student code and bound device fingerprint.'
+    };
+  }
+  var checked = {};
+  for (var i = 0; i < pairs.length; i++) {
+    var c = normalizeCodeCompact_(pairs[i].code);
+    var d = String(pairs[i].device || '').trim();
+    var cacheKey = c + '::' + d;
+    if (checked[cacheKey]) continue;
+    var verdict = verifyActiveStudentSubmission_(existingRows, pairs[i].code, pairs[i].device);
+    if (!verdict.ok) {
+      return verdict;
+    }
+    checked[cacheKey] = true;
+  }
+  return { ok: true };
+}
+
 /**
  * Resolves the main Students/Access sheet without ever accidentally picking
  * one of the 3 analytics tabs (`Results`, `Exams`, `WrongLog`).
@@ -167,6 +555,7 @@ function getStudentsSheet(ss) {
   analyticsTabNames[TAB_RESULTS] = true;
   analyticsTabNames[TAB_EXAMS] = true;
   analyticsTabNames[TAB_WRONG_LOG] = true;
+  analyticsTabNames[TAB_CURRICULUM] = true;
 
   var sheets = ss.getSheets();
   // 1) Prefer an existing non-analytics sheet whose A1 header is 'studentId'
@@ -209,11 +598,251 @@ function ensureAnalyticsSheet(ss, tabName, headers) {
   return sheet;
 }
 
+function ensureCurriculumSheet_(ss) {
+  return ensureAnalyticsSheet(ss, TAB_CURRICULUM, CURRICULUM_HEADERS);
+}
+
 function ensureAllAnalyticsSheets(ss) {
   return {
     resultsSheet: ensureAnalyticsSheet(ss, TAB_RESULTS, RESULTS_HEADERS),
     examsSheet: ensureAnalyticsSheet(ss, TAB_EXAMS, EXAMS_HEADERS),
-    wrongLogSheet: ensureAnalyticsSheet(ss, TAB_WRONG_LOG, WRONG_LOG_HEADERS)
+    wrongLogSheet: ensureAnalyticsSheet(ss, TAB_WRONG_LOG, WRONG_LOG_HEADERS),
+    curriculumSheet: ensureCurriculumSheet_(ss)
+  };
+}
+
+function getCurriculumStatus_(ss) {
+  var sheet = ensureCurriculumSheet_(ss);
+  var values = sheet.getDataRange().getValues();
+  var seededChapters = [];
+  var seen = {};
+  for (var i = 1; i < values.length; i++) {
+    var chNum = Number(values[i][0]);
+    var rawJson = String(values[i][1] || '').trim();
+    if (chNum >= 1 && chNum <= 15 && Math.floor(chNum) === chNum && rawJson && !seen[chNum]) {
+      seen[chNum] = true;
+      seededChapters.push(chNum);
+    }
+  }
+  seededChapters.sort(function (a, b) { return a - b; });
+  return {
+    seededCount: seededChapters.length,
+    totalChapters: 15,
+    seededChapters: seededChapters
+  };
+}
+
+function handleSeedCurriculum_(ss, data) {
+  var sheet = ensureCurriculumSheet_(ss);
+  var rawList = [];
+
+  if (Array.isArray(data.chapters)) {
+    rawList = data.chapters;
+  } else if (data.chapter !== undefined || data.id !== undefined) {
+    rawList = [data];
+  }
+
+  if (!rawList.length) {
+    return { ok: false, error: 'No curriculum chapters provided.' };
+  }
+
+  var existingValues = sheet.getDataRange().getValues();
+  var chapterRowMap = {};
+  for (var i = 1; i < existingValues.length; i++) {
+    var existingNum = Number(existingValues[i][0]);
+    if (existingNum >= 1 && existingNum <= 15 && Math.floor(existingNum) === existingNum) {
+      chapterRowMap[existingNum] = i + 1;
+    }
+  }
+
+  var syncedChapters = [];
+  for (var k = 0; k < rawList.length; k++) {
+    var item = rawList[k];
+    if (!item || typeof item !== 'object') continue;
+
+    var chNum = Number(item.chapter !== undefined ? item.chapter : item.id);
+    if (isNaN(chNum) || chNum < 1 || chNum > 15 || Math.floor(chNum) !== chNum) {
+      continue;
+    }
+
+    var payloadObj = null;
+    if (item.payload_json !== undefined) {
+      if (typeof item.payload_json === 'string') {
+        try {
+          payloadObj = JSON.parse(item.payload_json);
+        } catch (eJson) {
+          payloadObj = null;
+        }
+      } else if (item.payload_json && typeof item.payload_json === 'object') {
+        payloadObj = item.payload_json;
+      }
+    } else if (item.payload !== undefined) {
+      if (typeof item.payload === 'string') {
+        try {
+          payloadObj = JSON.parse(item.payload);
+        } catch (eJson2) {
+          payloadObj = null;
+        }
+      } else if (item.payload && typeof item.payload === 'object') {
+        payloadObj = item.payload;
+      }
+    } else {
+      payloadObj = item;
+    }
+
+    if (!payloadObj || typeof payloadObj !== 'object') continue;
+    if (!Array.isArray(payloadObj.vocab) || !Array.isArray(payloadObj.sentences)) continue;
+
+    var cleanPayload = {
+      id: chNum,
+      chineseNumeral: String(payloadObj.chineseNumeral || ''),
+      titleAr: String(payloadObj.titleAr || ('Chapter ' + chNum)),
+      subtitleAr: String(payloadObj.subtitleAr || ''),
+      vocab: payloadObj.vocab,
+      sentences: payloadObj.sentences
+    };
+    var serialized = JSON.stringify(cleanPayload);
+
+    if (chapterRowMap[chNum]) {
+      var targetRow = chapterRowMap[chNum];
+      sheet.getRange(targetRow, 1, 1, 2).setValues([[chNum, serialized]]);
+    } else {
+      sheet.appendRow([chNum, serialized]);
+      chapterRowMap[chNum] = sheet.getLastRow();
+    }
+    syncedChapters.push(chNum);
+  }
+
+  syncedChapters.sort(function (a, b) { return a - b; });
+  return {
+    ok: syncedChapters.length > 0,
+    seededCount: syncedChapters.length,
+    chapters: syncedChapters,
+    curriculumStatus: getCurriculumStatus_(ss)
+  };
+}
+
+function handleGetLesson_(ss, nameInput, codeInput, deviceIdInput, chapterInput) {
+  var chapterNum = Number(chapterInput);
+  if (isNaN(chapterNum) || chapterNum < 1 || chapterNum > 15 || Math.floor(chapterNum) !== chapterNum) {
+    return {
+      ok: false,
+      invalidChapter: true,
+      error: 'Invalid chapter number requested.'
+    };
+  }
+
+  var cleanName = normalizeName_(nameInput);
+  var cleanCode = normalizeCodeCompact_(codeInput);
+  var cleanDevice = String(deviceIdInput || '').trim();
+
+  if (!cleanName || !cleanCode) {
+    return {
+      ok: false,
+      unauthorized: true,
+      error: 'Student name and access code are required.'
+    };
+  }
+  if (!cleanDevice) {
+    return {
+      ok: false,
+      deviceMismatch: true,
+      unauthorized: true,
+      error: 'Missing device fingerprint. Please refresh the page and try again.'
+    };
+  }
+
+  var studentsSheet = getStudentsSheet(ss);
+  ensureStudentsHeaders_(studentsSheet);
+  var studentRows = studentsSheet.getDataRange().getValues();
+  var matchedRow = null;
+
+  for (var idx = 1; idx < studentRows.length; idx++) {
+    var row = studentRows[idx];
+    var rId = String(row[0] || '').trim();
+    var rName = String(row[1] || '').trim();
+    var rCode = String(row[2] || '').trim();
+    if (!rCode && !rId) continue;
+
+    var codeMatches =
+      normalizeCodeCompact_(rCode) === cleanCode || normalizeCodeCompact_(rId) === cleanCode;
+    if (!codeMatches) continue;
+
+    var nameMatches =
+      normalizeName_(rName) === cleanName || normalizeName_(rId) === cleanName;
+    if (!nameMatches) continue;
+
+    matchedRow = row;
+    break;
+  }
+
+  if (!matchedRow) {
+    return {
+      ok: false,
+      notFound: true,
+      unauthorized: true,
+      error: 'Invalid student name or access code.'
+    };
+  }
+
+  var statusVal = normalizeStudentStatus_(matchedRow[15]);
+  if (statusVal !== 'Active') {
+    return {
+      ok: false,
+      banned: true,
+      unauthorized: true,
+      status: statusVal,
+      error: 'This student account is currently suspended or deactivated. Please contact your instructor.'
+    };
+  }
+
+  var boundDevices = parseBoundDeviceIds_(matchedRow[14]);
+  if (boundDevices.indexOf(cleanDevice) === -1) {
+    return {
+      ok: false,
+      deviceMismatch: true,
+      unauthorized: true,
+      error: 'Rejected: device fingerprint is not bound to this student account.'
+    };
+  }
+
+  var parsedAccess = parseAccessCell_(matchedRow[13]);
+  if (parsedAccess.chapters.indexOf(chapterNum) === -1) {
+    return {
+      ok: false,
+      locked: true,
+      unauthorized: true,
+      allowedChapters: parsedAccess.chapters.slice(),
+      error: 'Access denied: Chapter ' + chapterNum + ' is not unlocked for your account.'
+    };
+  }
+
+  var currSheet = ensureCurriculumSheet_(ss);
+  var currRows = currSheet.getDataRange().getValues();
+  for (var r = 1; r < currRows.length; r++) {
+    if (Number(currRows[r][0]) === chapterNum) {
+      var rawPayload = String(currRows[r][1] || '').trim();
+      if (!rawPayload) break;
+      try {
+        var lessonObj = JSON.parse(rawPayload);
+        return {
+          ok: true,
+          chapter: chapterNum,
+          lesson: lessonObj
+        };
+      } catch (eParseLesson) {
+        return {
+          ok: false,
+          error: 'Corrupted curriculum payload on server for Chapter ' + chapterNum + '.'
+        };
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    notSeeded: true,
+    error: 'Chapter ' + chapterNum + ' content has not been synced to the server yet. Please contact your instructor.'
   };
 }
 
@@ -437,9 +1066,54 @@ function doPost(e) {
     lockAcquired = lock.tryLock(10000);
     var rawBody = e && e.postData && e.postData.contents ? e.postData.contents : '{}';
     var data = JSON.parse(rawBody);
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var suppliedTeacherKey =
+      data.teacherKey || (e && e.parameter && (e.parameter.teacherKey || e.parameter.key)) || '';
+    var isTeacher = isTeacherAuthorized_(suppliedTeacherKey);
 
-    // 1) Save/update global Teacher Broadcast banner (does not modify student rows)
+    // 0) Student Login & Session Verification (no teacherKey required — verifies name/code/status/deviceId)
+    if (data.action === 'login') {
+      var loginRes = handleStudentLogin_(
+        ss,
+        data.name || data.studentName || '',
+        data.code || data.studentCode || '',
+        data.deviceId || data.boundDeviceId || '',
+        true
+      );
+      return jsonOutput_(loginRes);
+    }
+
+    if (data.action === 'getStudentSession') {
+      var sessionRes = handleStudentLogin_(
+        ss,
+        data.name || data.studentName || '',
+        data.code || data.studentCode || '',
+        data.deviceId || data.boundDeviceId || '',
+        false
+      );
+      return jsonOutput_(sessionRes);
+    }
+
+    if (data.action === 'getLesson') {
+      var lessonRes = handleGetLesson_(
+        ss,
+        data.name || data.studentName || '',
+        data.code || data.studentCode || '',
+        data.deviceId || data.boundDeviceId || '',
+        data.chapter
+      );
+      return jsonOutput_(lessonRes);
+    }
+
+    if (data.action === 'seedCurriculum') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+      return jsonOutput_(handleSeedCurriculum_(ss, data));
+    }
+
+    // 1) Save/update global Teacher Broadcast banner (teacherKey required)
     if (data.action === 'setBroadcast') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
       var allowedStyles = ['info', 'important', 'promo'];
       var styleVal = String(data.style || 'info');
       if (allowedStyles.indexOf(styleVal) === -1) styleVal = 'info';
@@ -459,13 +1133,13 @@ function doPost(e) {
         JSON.stringify(broadcastObj)
       );
 
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, broadcast: broadcastObj })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, broadcast: broadcastObj });
     }
 
-    // 1a) Save/update global Portal Settings (e.g., public self-registration toggle)
+    // 1a) Save/update global Portal Settings (teacherKey required)
     if (data.action === 'setPortalSettings') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
       var nextSettings = {
         selfRegistrationEnabled: data.selfRegistrationEnabled !== false,
         updatedAt: String(data.updatedAt || new Date().toISOString())
@@ -474,14 +1148,26 @@ function doPost(e) {
         PORTAL_SETTINGS_PROPERTY_KEY,
         JSON.stringify(nextSettings)
       );
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, portalSettings: nextSettings })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, portalSettings: nextSettings });
     }
 
-    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getStudentsSheet(ss);
+    ensureStudentsHeaders_(sheet);
+    var existingRows = sheet.getDataRange().getValues();
 
-    // 1b) Dedicated granular analytics logging actions (does not alter Students sheet)
+    var defaultAccessObj = {
+      chapters: DEFAULT_INITIAL_ALLOWED_CHAPTERS.slice(),
+      intlMocks: [],
+      arabicMocks: [],
+      patterns: []
+    };
+    var defaultAccessStr = JSON.stringify(defaultAccessObj);
+
+    function findStudentRowNumber(idVal, codeVal) {
+      return findStudentRowByIdOrCode_(existingRows, idVal, codeVal);
+    }
+
+    // 1b) Dedicated granular analytics logging actions (requires active student code + bound device, or teacherKey)
     if (data.action === 'logResult') {
       var resPayload = {
         ts: data.ts,
@@ -493,10 +1179,12 @@ function doPost(e) {
         resultEntry: data.resultEntry || data,
         wrongEntries: data.wrongEntries || data.wrongLog || []
       };
+      if (!isTeacher) {
+        var resCheck = verifyAllSubmissionPairs_(existingRows, resPayload);
+        if (!resCheck.ok) return jsonOutput_(resCheck);
+      }
       var resCounts = appendGranularAnalytics(ss, resPayload);
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, logged: resCounts })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, logged: resCounts });
     }
 
     if (data.action === 'logExam') {
@@ -510,10 +1198,12 @@ function doPost(e) {
         examEntry: data.examEntry || data,
         wrongEntries: data.wrongEntries || data.wrongLog || []
       };
+      if (!isTeacher) {
+        var examCheck = verifyAllSubmissionPairs_(existingRows, examPayload);
+        if (!examCheck.ok) return jsonOutput_(examCheck);
+      }
       var examCounts = appendGranularAnalytics(ss, examPayload);
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, logged: examCounts })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, logged: examCounts });
     }
 
     if (data.action === 'logWrong' || data.action === 'logWrongBatch') {
@@ -523,75 +1213,50 @@ function doPost(e) {
         name: data.name || data.studentName,
         lesson: data.lesson,
         activity: data.activity,
+        device: data.device || data.deviceId,
         wrongEntries: Array.isArray(data.wrongEntries)
           ? data.wrongEntries
           : Array.isArray(data.wrongLog)
             ? data.wrongLog
             : [data]
       };
+      if (!isTeacher) {
+        var wrongCheck = verifyActiveStudentSubmission_(
+          existingRows,
+          wrongPayload.code,
+          wrongPayload.device
+        );
+        if (!wrongCheck.ok) return jsonOutput_(wrongCheck);
+      }
       var wrongCounts = appendGranularAnalytics(ss, wrongPayload);
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, logged: wrongCounts })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, logged: wrongCounts });
     }
 
     if (data.action === 'logAnalyticsBatch') {
-      var batchCounts = appendGranularAnalytics(ss, data);
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, logged: batchCounts })
-      ).setMimeType(ContentService.MimeType.JSON);
-    }
-
-    var sheet = getStudentsSheet(ss);
-
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(STUDENTS_HEADERS);
-    } else if (sheet.getLastColumn() < STUDENTS_HEADERS.length) {
-      sheet.getRange(1, 1, 1, STUDENTS_HEADERS.length).setValues([STUDENTS_HEADERS]);
-    }
-
-    var existingRows = sheet.getDataRange().getValues();
-    var defaultAccessObj = {
-      chapters: DEFAULT_INITIAL_ALLOWED_CHAPTERS.slice(),
-      intlMocks: [],
-      arabicMocks: [],
-      patterns: []
-    };
-    var defaultAccessStr = JSON.stringify(defaultAccessObj);
-
-    function findStudentRowNumber(idVal, codeVal) {
-      var targetId = String(idVal || '').trim();
-      var targetIdCompact = normalizeCodeCompact_(idVal);
-      var targetCodeCompact = normalizeCodeCompact_(codeVal);
-      for (var idx = 1; idx < existingRows.length; idx++) {
-        var rId = String(existingRows[idx][0] || '').trim();
-        var rIdCompact = normalizeCodeCompact_(rId);
-        var rCodeCompact = normalizeCodeCompact_(existingRows[idx][2]);
-        if (
-          (targetId && rId === targetId) ||
-          (targetIdCompact && (rIdCompact === targetIdCompact || rCodeCompact === targetIdCompact)) ||
-          (targetCodeCompact && (rCodeCompact === targetCodeCompact || rIdCompact === targetCodeCompact))
-        ) {
-          return idx + 1;
-        }
+      if (!isTeacher) {
+        var batchCheck = verifyAllSubmissionPairs_(existingRows, data);
+        if (!batchCheck.ok) return jsonOutput_(batchCheck);
       }
-      return -1;
+      var batchCounts = appendGranularAnalytics(ss, data);
+      return jsonOutput_({ ok: true, logged: batchCounts });
     }
 
-    // 2) Register a new student (Teacher Dashboard OR Student Self-Registration)
+    // 2) Register a new student (Teacher Dashboard requires teacherKey; Self-Registration requires toggle enabled)
     if (data.action === 'registerStudent') {
       var isSelfRegister = Boolean(data.selfRegister);
+
+      if (!isSelfRegister && !isTeacher) {
+        return unauthorizedTeacherResponse_(false);
+      }
 
       if (isSelfRegister) {
         var portalSettings = getPortalSettings_();
         if (!portalSettings.selfRegistrationEnabled) {
-          return ContentService.createTextOutput(
-            JSON.stringify({
-              ok: false,
-              disabled: true,
-              error: 'Self-registration is currently disabled by your instructor.'
-            })
-          ).setMimeType(ContentService.MimeType.JSON);
+          return jsonOutput_({
+            ok: false,
+            disabled: true,
+            error: 'Self-registration is currently disabled by your instructor.'
+          });
         }
       }
 
@@ -601,44 +1266,37 @@ function doPost(e) {
       var newStudentId = String(data.studentId || normalizedCode || '').trim();
 
       if (!rawName || rawName.length < 2) {
-        return ContentService.createTextOutput(
-          JSON.stringify({
-            ok: false,
-            invalid: true,
-            error: 'Please enter a valid student name (at least 2 characters).'
-          })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({
+          ok: false,
+          invalid: true,
+          error: 'Please enter a valid student name (at least 2 characters).'
+        });
       }
 
       if (!normalizedCode || normalizedCode.length < 4 || normalizedCode.length > 32) {
-        return ContentService.createTextOutput(
-          JSON.stringify({
-            ok: false,
-            invalid: true,
-            error: 'Access code must be between 4 and 32 characters.'
-          })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({
+          ok: false,
+          invalid: true,
+          error: 'Access code must be between 4 and 32 characters.'
+        });
       }
 
       if (isSelfRegister && !/^[A-Z0-9][A-Z0-9_-]{3,31}$/.test(normalizedCode)) {
-        return ContentService.createTextOutput(
-          JSON.stringify({
-            ok: false,
-            invalid: true,
-            error: 'Access code must start with a letter or number and contain only letters, numbers, hyphens, or underscores.'
-          })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({
+          ok: false,
+          invalid: true,
+          error:
+            'Access code must start with a letter or number and contain only letters, numbers, hyphens, or underscores.'
+        });
       }
 
       if (findStudentRowNumber(newStudentId, normalizedCode) > 0) {
-        return ContentService.createTextOutput(
-          JSON.stringify({
-            ok: false,
-            duplicate: true,
-            alreadyExists: true,
-            error: 'Code already taken, please choose another.'
-          })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({
+          ok: false,
+          duplicate: true,
+          alreadyExists: true,
+          error: 'Code already taken, please choose another.'
+        });
       }
 
       // Self-registrations strictly receive default initial chapters to prevent privilege escalation
@@ -658,6 +1316,7 @@ function doPost(e) {
       );
       var initialBoundStr = serializeBoundDeviceIds_(initialDevices);
       var createdTs = new Date().toISOString();
+      var initialStatus = isSelfRegister ? 'Active' : normalizeStudentStatus_(data.status);
 
       sheet.appendRow([
         sanitizeCellText(newStudentId, 64),
@@ -674,42 +1333,58 @@ function doPost(e) {
         '[]',
         '{}',
         initialAccessStr,
-        initialBoundStr
+        initialBoundStr,
+        initialStatus
       ]);
 
-      return ContentService.createTextOutput(
-        JSON.stringify({
-          ok: true,
-          registered: true,
-          student: {
-            studentId: newStudentId,
-            studentName: rawName,
-            studentCode: normalizedCode,
-            lastActive: createdTs,
-            unlockedAccess: JSON.parse(initialAccessStr),
-            boundDeviceId: initialBoundStr,
-            boundDevices: initialDevices
-          }
-        })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({
+        ok: true,
+        registered: true,
+        student: {
+          studentId: newStudentId,
+          studentName: rawName,
+          studentCode: normalizedCode,
+          lastActive: createdTs,
+          status: initialStatus,
+          unlockedAccess: JSON.parse(initialAccessStr),
+          boundDeviceId: initialBoundStr,
+          boundDevices: initialDevices
+        }
+      });
     }
 
-    // 2b) Delete a student record from the Teacher Dashboard
+    // 2b) Delete a student record (teacherKey required)
     if (data.action === 'deleteStudent') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
       var delRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
       if (delRowIndex > 1) {
         sheet.deleteRow(delRowIndex);
-        return ContentService.createTextOutput(
-          JSON.stringify({ ok: true, deleted: true })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({ ok: true, deleted: true });
       }
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: false, notFound: true })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: false, notFound: true });
     }
 
-    // 3) Update granular access permissions (Column 14 only — untouched logic)
+    // 2c) Ban / Suspend / Reactivate a student account (teacherKey required; Column 14 permissions kept intact)
+    if (data.action === 'banStudent' || data.action === 'setStudentStatus') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
+      var statusRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
+      if (statusRowIndex <= 1) {
+        return jsonOutput_({ ok: false, notFound: true, error: 'Student not found.' });
+      }
+      var nextStatus =
+        data.action === 'banStudent' && !data.status
+          ? 'Banned'
+          : normalizeStudentStatus_(data.status || 'Active');
+      sheet.getRange(statusRowIndex, 16).setValue(nextStatus);
+      return jsonOutput_({ ok: true, status: nextStatus });
+    }
+
+    // 3) Update granular access permissions (Column 14 only — teacherKey required)
     if (data.action === 'updateAccess') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
       var accessStr =
         typeof data.unlockedAccess === 'string' && data.unlockedAccess.trim()
           ? data.unlockedAccess
@@ -720,6 +1395,9 @@ function doPost(e) {
       var accessRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
       if (accessRowIndex > 0) {
         sheet.getRange(accessRowIndex, 14).setValue(accessStr);
+        if (data.status !== undefined) {
+          sheet.getRange(accessRowIndex, 16).setValue(normalizeStudentStatus_(data.status));
+        }
       } else {
         sheet.appendRow([
           String(data.studentId || data.studentCode || ''),
@@ -736,20 +1414,31 @@ function doPost(e) {
           '[]',
           '{}',
           accessStr,
-          ''
+          '',
+          normalizeStudentStatus_(data.status)
         ]);
       }
 
-      return ContentService.createTextOutput(JSON.stringify({ ok: true, updatedAccess: true }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, updatedAccess: true });
     }
 
-    // 4) Bind student device ID (Column 15 only — allows up to MAX_BOUND_DEVICES = 2 devices per student)
+    // 4) Bind student device ID (Column 15 only — allows up to MAX_BOUND_DEVICES = 2 devices per active student)
     if (data.action === 'bindDevice') {
       var incomingDevices = parseBoundDeviceIds_(data.deviceId || data.boundDeviceId || '');
       var bindRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
       if (bindRowIndex > 0 && incomingDevices.length > 0) {
-        var currentDevices = parseBoundDeviceIds_(existingRows[bindRowIndex - 1][14]);
+        var bindRow = existingRows[bindRowIndex - 1];
+        if (!isTeacher) {
+          if (normalizeStudentStatus_(bindRow[15]) !== 'Active') {
+            return jsonOutput_({ ok: false, banned: true, error: 'Account is not Active.' });
+          }
+          var suppliedName = normalizeName_(data.studentName || data.name || '');
+          var rowStudentName = normalizeName_(bindRow[1]);
+          if (suppliedName && rowStudentName && suppliedName !== rowStudentName) {
+            return jsonOutput_({ ok: false, unauthorized: true, error: 'Student identity mismatch.' });
+          }
+        }
+        var currentDevices = parseBoundDeviceIds_(bindRow[14]);
         for (var dIdx = 0; dIdx < incomingDevices.length; dIdx++) {
           var candidate = incomingDevices[dIdx];
           if (currentDevices.indexOf(candidate) !== -1) {
@@ -758,36 +1447,33 @@ function doPost(e) {
           if (currentDevices.length < MAX_BOUND_DEVICES) {
             currentDevices.push(candidate);
           } else {
-            return ContentService.createTextOutput(
-              JSON.stringify({
-                ok: false,
-                alreadyBound: true,
-                limitReached: true,
-                maxDevices: MAX_BOUND_DEVICES,
-                boundDevices: currentDevices,
-                boundDeviceId: serializeBoundDeviceIds_(currentDevices)
-              })
-            ).setMimeType(ContentService.MimeType.JSON);
+            return jsonOutput_({
+              ok: false,
+              alreadyBound: true,
+              limitReached: true,
+              maxDevices: MAX_BOUND_DEVICES,
+              boundDevices: currentDevices,
+              boundDeviceId: serializeBoundDeviceIds_(currentDevices)
+            });
           }
         }
         var nextBoundStr = serializeBoundDeviceIds_(currentDevices);
         sheet.getRange(bindRowIndex, 15).setValue(nextBoundStr);
-        return ContentService.createTextOutput(
-          JSON.stringify({
-            ok: true,
-            bound: true,
-            maxDevices: MAX_BOUND_DEVICES,
-            boundDevices: currentDevices,
-            boundDeviceId: nextBoundStr
-          })
-        ).setMimeType(ContentService.MimeType.JSON);
+        return jsonOutput_({
+          ok: true,
+          bound: true,
+          maxDevices: MAX_BOUND_DEVICES,
+          boundDevices: currentDevices,
+          boundDeviceId: nextBoundStr
+        });
       }
-      return ContentService.createTextOutput(JSON.stringify({ ok: false, notFound: true }))
-        .setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: false, notFound: true });
     }
 
-    // 5) Unbind student device ID(s) (Column 15 only: removes specific `deviceId` if provided, otherwise clears all)
+    // 5) Unbind student device ID(s) (Column 15 only — teacherKey required)
     if (data.action === 'unbindDevice') {
+      if (!isTeacher) return unauthorizedTeacherResponse_(false);
+
       var unbindRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
       var nextAfterUnbind = '';
       if (unbindRowIndex > 0) {
@@ -804,17 +1490,48 @@ function doPost(e) {
         }
         sheet.getRange(unbindRowIndex, 15).setValue(nextAfterUnbind);
       }
-      return ContentService.createTextOutput(
-        JSON.stringify({
-          ok: true,
-          unbound: true,
-          boundDeviceId: nextAfterUnbind,
-          boundDevices: parseBoundDeviceIds_(nextAfterUnbind)
-        })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({
+        ok: true,
+        unbound: true,
+        boundDeviceId: nextAfterUnbind,
+        boundDevices: parseBoundDeviceIds_(nextAfterUnbind)
+      });
     }
 
-    // 6) Update student progress metrics (Columns 1..13 only; Columns 14..15 preserved intact)
+    // 6) Update student progress metrics (Columns 1..13 only; Columns 14..16 preserved intact)
+    // Reject any doPost score/exam/progress submission that does not match an active student code + bound device.
+    var submissionDevice =
+      data.deviceId ||
+      data.device ||
+      (data.resultEntry && (data.resultEntry.device || data.resultEntry.deviceId)) ||
+      (data.examEntry && (data.examEntry.device || data.examEntry.deviceId)) ||
+      '';
+    var submissionCode = data.studentCode || data.code || '';
+
+    if (!isTeacher) {
+      var statsAuthCheck = verifyActiveStudentSubmission_(
+        existingRows,
+        submissionCode,
+        submissionDevice
+      );
+      if (!statsAuthCheck.ok) {
+        return jsonOutput_(statsAuthCheck);
+      }
+      var allPairsCheck = verifyAllSubmissionPairs_(existingRows, data);
+      if (!allPairsCheck.ok) {
+        return jsonOutput_(allPairsCheck);
+      }
+    }
+
+    var targetRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
+    if (targetRowIndex <= 1) {
+      return jsonOutput_({
+        ok: false,
+        unauthorized: true,
+        error: 'Rejected: student record not found.'
+      });
+    }
+
     var breakdownStr =
       typeof data.chaptersBreakdown === 'string'
         ? data.chaptersBreakdown
@@ -844,27 +1561,18 @@ function doPost(e) {
       hskPatternStr
     ];
 
-    var targetRowIndex = findStudentRowNumber(data.studentId, data.studentCode);
-    if (targetRowIndex > 0) {
-      sheet.getRange(targetRowIndex, 1, 1, rowValues.length).setValues([rowValues]);
-      var existingAccessCell = existingRows[targetRowIndex - 1][13];
-      if (!existingAccessCell || String(existingAccessCell).trim() === '') {
-        sheet.getRange(targetRowIndex, 14).setValue(defaultAccessStr);
-      }
-    } else {
-      rowValues.push(defaultAccessStr);
-      rowValues.push('');
-      sheet.appendRow(rowValues);
+    sheet.getRange(targetRowIndex, 1, 1, rowValues.length).setValues([rowValues]);
+    var existingAccessCell = existingRows[targetRowIndex - 1][13];
+    if (!existingAccessCell || String(existingAccessCell).trim() === '') {
+      sheet.getRange(targetRowIndex, 14).setValue(defaultAccessStr);
     }
 
     // Also append any optional granular analytics bundled with the progress sync
     var piggybackCounts = appendGranularAnalytics(ss, data);
 
-    return ContentService.createTextOutput(JSON.stringify({ ok: true, logged: piggybackCounts }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return jsonOutput_({ ok: true, logged: piggybackCounts });
   } catch (err) {
-    return ContentService.createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
-      .setMimeType(ContentService.MimeType.JSON);
+    return jsonOutput_({ ok: false, error: String(err) });
   } finally {
     if (lockAcquired) {
       try {
@@ -878,8 +1586,11 @@ function doPost(e) {
 
 function doGet(e) {
   try {
-    // Fetch active Teacher Broadcast banner via ?action=getBroadcast
-    if (e && e.parameter && e.parameter.action === 'getBroadcast') {
+    var params = e && e.parameter ? e.parameter : {};
+    var action = String(params.action || '').trim();
+
+    // Public read: active Teacher Broadcast banner
+    if (action === 'getBroadcast') {
       var rawBroadcast = PropertiesService.getScriptProperties().getProperty(BROADCAST_PROPERTY_KEY);
       var parsedBroadcast = null;
       if (rawBroadcast) {
@@ -889,16 +1600,77 @@ function doGet(e) {
           parsedBroadcast = null;
         }
       }
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, broadcast: parsedBroadcast })
-      ).setMimeType(ContentService.MimeType.JSON);
+      return jsonOutput_({ ok: true, broadcast: parsedBroadcast });
     }
 
-    // Fetch global Portal Settings (including self-registration toggle) via ?action=getPortalSettings
-    if (e && e.parameter && e.parameter.action === 'getPortalSettings') {
-      return ContentService.createTextOutput(
-        JSON.stringify({ ok: true, portalSettings: getPortalSettings_() })
-      ).setMimeType(ContentService.MimeType.JSON);
+    // Public read: global Portal Settings (self-registration toggle)
+    if (action === 'getPortalSettings') {
+      return jsonOutput_({ ok: true, portalSettings: getPortalSettings_() });
+    }
+
+    // Public boolean-only duplicate code check for self-registration (exposes zero PII)
+    if (action === 'checkCodeAvailable') {
+      var candidateCode = normalizeCodeCompact_(params.code || params.studentCode || '');
+      if (!candidateCode) {
+        return jsonOutput_({ ok: false, available: false });
+      }
+      var ssCheck = SpreadsheetApp.getActiveSpreadsheet();
+      var sheetCheck = getStudentsSheet(ssCheck);
+      var checkRows = sheetCheck.getDataRange().getValues();
+      var taken = findStudentRowByIdOrCode_(checkRows, candidateCode, candidateCode) > 0;
+      return jsonOutput_({ ok: true, available: !taken });
+    }
+
+    // Student Login verification via GET (verifies name, code, status === 'Active', and bound deviceId)
+    if (action === 'login') {
+      var ssLogin = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonOutput_(
+        handleStudentLogin_(
+          ssLogin,
+          params.name || params.studentName || '',
+          params.code || params.studentCode || '',
+          params.deviceId || params.boundDeviceId || '',
+          true
+        )
+      );
+    }
+
+    // Single-student session & permission check (verifies code, status === 'Active', and bound deviceId)
+    if (action === 'getStudentSession') {
+      var ssSess = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonOutput_(
+        handleStudentLogin_(
+          ssSess,
+          params.name || params.studentName || '',
+          params.code || params.studentCode || '',
+          params.deviceId || params.boundDeviceId || '',
+          false
+        )
+      );
+    }
+
+    // Single-chapter curriculum hydration (verifies name, code, status === 'Active', bound deviceId, and allowedChapters)
+    if (action === 'getLesson') {
+      var ssLesson = SpreadsheetApp.getActiveSpreadsheet();
+      return jsonOutput_(
+        handleGetLesson_(
+          ssLesson,
+          params.name || params.studentName || '',
+          params.code || params.studentCode || '',
+          params.deviceId || params.boundDeviceId || '',
+          params.chapter
+        )
+      );
+    }
+
+    // Require TEACHER_KEY for verifying teacher login and all full-read Teacher Dashboard requests
+    var suppliedKey = params.teacherKey || params.key || '';
+    if (!isTeacherAuthorized_(suppliedKey)) {
+      return unauthorizedTeacherResponse_(true);
+    }
+
+    if (action === 'verifyTeacher') {
+      return jsonOutput_({ ok: true, authorized: true });
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -961,6 +1733,8 @@ function doGet(e) {
         var rawBoundDevice = item.boundDeviceId !== undefined ? item.boundDeviceId : row[14];
         var parsedBoundDevices = parseBoundDeviceIds_(rawBoundDevice);
         var parsedBoundDevice = serializeBoundDeviceIds_(parsedBoundDevices);
+        var rawStatus = item.status !== undefined ? item.status : row[15];
+        var normalizedStatus = normalizeStudentStatus_(rawStatus);
 
         students.push({
           studentId: String(item.studentId || row[0] || ''),
@@ -978,7 +1752,8 @@ function doGet(e) {
           hskPatternStats: parsedHskPattern,
           unlockedAccess: parsedAccess,
           boundDeviceId: parsedBoundDevice,
-          boundDevices: parsedBoundDevices
+          boundDevices: parsedBoundDevices,
+          status: normalizedStatus
         });
       }
     }
@@ -987,28 +1762,25 @@ function doGet(e) {
     var exams = readAnalyticsTabObjects(ss, TAB_EXAMS, EXAMS_HEADERS);
     var wrongLog = readAnalyticsTabObjects(ss, TAB_WRONG_LOG, WRONG_LOG_HEADERS);
 
-    // Return backward-compatible envelope (`students` array read by existing frontend & dashboard,
-    // plus granular `results`, `exams`, `wrongLog`, and `portalSettings`).
-    return ContentService.createTextOutput(
-      JSON.stringify({
-        ok: true,
-        students: students,
-        results: results,
-        exams: exams,
-        wrongLog: wrongLog,
-        portalSettings: getPortalSettings_()
-      })
-    ).setMimeType(ContentService.MimeType.JSON);
+    // Return backward-compatible envelope (`students` array read by existing dashboard,
+    // plus granular `results`, `exams`, `wrongLog`, `portalSettings`, and `curriculumStatus`).
+    return jsonOutput_({
+      ok: true,
+      students: students,
+      results: results,
+      exams: exams,
+      wrongLog: wrongLog,
+      portalSettings: getPortalSettings_(),
+      curriculumStatus: getCurriculumStatus_(ss)
+    });
   } catch (err) {
-    return ContentService.createTextOutput(
-      JSON.stringify({
-        ok: false,
-        students: [],
-        results: [],
-        exams: [],
-        wrongLog: [],
-        error: String(err)
-      })
-    ).setMimeType(ContentService.MimeType.JSON);
+    return jsonOutput_({
+      ok: false,
+      students: [],
+      results: [],
+      exams: [],
+      wrongLog: [],
+      error: String(err)
+    });
   }
 }

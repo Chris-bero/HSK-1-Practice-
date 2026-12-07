@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA } from '../data/chaptersData';
 import { GRAMMAR_COLLECTION_DATA } from '../data/grammarCollectionData';
 import { groupVocabularyByCategory } from '../data/vocabCategories';
 import { ChapterData } from '../types';
@@ -31,6 +30,7 @@ import {
 } from '../utils/exportVocabWord';
 import { initChineseVoices, speakChinese, stopChineseSpeech } from '../utils/speech';
 import { BookmarkNoteControls } from './BookmarkNoteControls';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import { DialoguesCollectionTab } from './collections/DialoguesCollectionTab';
 import { GrammarCollectionTab } from './collections/GrammarCollectionTab';
 import { LockedAccessModal } from './LockedAccessModal';
@@ -47,7 +47,13 @@ function chunkRows<T>(items: T[], cols: number): T[][] {
 }
 
 export function CollectionsView() {
-  const { unlockedAccess } = useApp();
+  const {
+    chapters,
+    unlockedAccess,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
+  } = useApp();
 
   const [subTab, setSubTab] = useState<CollectionSubTab>('vocab');
   const [selectedChapterId, setSelectedChapterId] = useState<'all' | number>('all');
@@ -60,6 +66,10 @@ export function CollectionsView() {
   const [lockedChapterModal, setLockedChapterModal] = useState<ChapterData | null>(null);
 
   useEffect(() => {
+    void ensureUnlockedChaptersLoaded();
+  }, [ensureUnlockedChaptersLoaded]);
+
+  useEffect(() => {
     const cleanup = initChineseVoices();
     return () => {
       cleanup();
@@ -68,8 +78,8 @@ export function CollectionsView() {
   }, []);
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   // If the selected chapter becomes locked after an access refresh, reset to "all"
@@ -83,12 +93,12 @@ export function CollectionsView() {
   }, [selectedChapterId, unlockedChapters]);
 
   const totalUnlockedVocab = useMemo(
-    () => unlockedChapters.reduce((sum, ch) => sum + ch.vocab.length, 0),
+    () => unlockedChapters.reduce((sum, ch) => sum + (ch.vocabCount ?? ch.vocab.length), 0),
     [unlockedChapters]
   );
 
   const totalUnlockedSentences = useMemo(
-    () => unlockedChapters.reduce((sum, ch) => sum + ch.sentences.length, 0),
+    () => unlockedChapters.reduce((sum, ch) => sum + (ch.sentenceCount ?? ch.sentences.length), 0),
     [unlockedChapters]
   );
 
@@ -186,22 +196,22 @@ export function CollectionsView() {
 
   const activeScopeLabelAr = useMemo(() => {
     if (selectedChapterId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All Chapters (Chapter 1 – Chapter 15)'
         : `All Unlocked Chapters (${unlockedChapters.length} of 15)`;
     }
-    const found = CHAPTERS_DATA.find((ch) => ch.id === selectedChapterId);
+    const found = chapters.find((ch) => ch.id === selectedChapterId);
     return found ? `Chapter ${found.id} (第${found.id}课) — ${found.subtitleAr}` : `Chapter ${selectedChapterId}`;
-  }, [selectedChapterId, unlockedChapters.length]);
+  }, [chapters, selectedChapterId, unlockedChapters.length]);
 
   const fileScopeTag = useMemo(() => {
     if (selectedChapterId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All_Ch1-15'
         : `Unlocked_${unlockedChapters.length}Ch`;
     }
     return `Ch${selectedChapterId}`;
-  }, [selectedChapterId, unlockedChapters.length]);
+  }, [chapters.length, selectedChapterId, unlockedChapters.length]);
 
   const handlePlayWord = (entry: NumberedVocabEntry) => {
     if (speakingId === entry.id) {
@@ -288,7 +298,7 @@ export function CollectionsView() {
                   <span>HSK 3.0 Level 1</span>
                   <span aria-hidden="true">·</span>
                   <span>
-                    {unlockedChapters.length} of {CHAPTERS_DATA.length} chapters unlocked
+                    {unlockedChapters.length} of {chapters.length} chapters unlocked
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>{totalUnlockedVocab} words available</span>
@@ -563,14 +573,15 @@ export function CollectionsView() {
                   All Unlocked Chapters ({totalUnlockedVocab})
                 </button>
 
-                {CHAPTERS_DATA.map((ch) => {
+                {chapters.map((ch) => {
                   const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
                   const isActive = selectedChapterId === ch.id;
+                  const count = ch.vocabCount ?? ch.vocab.length;
                   return (
                     <button
                       key={ch.id}
                       type="button"
-                      title={`Chapter ${ch.id}: ${ch.subtitleAr} (${ch.vocab.length} words)`}
+                      title={`Chapter ${ch.id}: ${ch.subtitleAr} (${count} words)`}
                       onClick={() => handleSelectChapterFilter(ch)}
                       className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg border text-xs font-bold transition-colors whitespace-nowrap tabular-nums ${
                         !unlocked
@@ -616,7 +627,14 @@ export function CollectionsView() {
           >
             {/* Interactive On-Screen View */}
             <div className="no-print">
-              {filteredEntries.length === 0 ? (
+              {(isHydratingChapters || curriculumLoadError) && filteredEntries.length === 0 ? (
+                <CurriculumLoadingState
+                  title="Loading Vocabulary Compilation..."
+                  subtitle="Fetching your unlocked chapter vocabulary securely into memory."
+                  error={curriculumLoadError}
+                  onRetry={() => void ensureUnlockedChaptersLoaded()}
+                />
+              ) : filteredEntries.length === 0 ? (
                 <div className="py-12 text-center space-y-2">
                   <p className="text-base font-bold text-[#1C1917] dark:text-[#F5F2EB]">
                     No matching vocabulary found

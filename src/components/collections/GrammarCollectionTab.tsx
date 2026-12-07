@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { GRAMMAR_COLLECTION_DATA } from '../../data/grammarCollectionData';
 import { ChapterData } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
@@ -27,7 +26,7 @@ interface GrammarCollectionTabProps {
 }
 
 export function GrammarCollectionTab({ onSelectLockedChapter }: GrammarCollectionTabProps) {
-  const { unlockedAccess, showPinyin, togglePinyin } = useApp();
+  const { chapters, unlockedAccess, showPinyin, togglePinyin } = useApp();
 
   const [selectedLessonId, setSelectedLessonId] = useState<'all' | number>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -35,8 +34,8 @@ export function GrammarCollectionTab({ onSelectLockedChapter }: GrammarCollectio
   const [wordExported, setWordExported] = useState(false);
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   const unlockedLessonIds = useMemo(
@@ -90,22 +89,22 @@ export function GrammarCollectionTab({ onSelectLockedChapter }: GrammarCollectio
 
   const activeScopeLabelAr = useMemo(() => {
     if (selectedLessonId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All Chapters (Chapter 1 – Chapter 15)'
         : `All Unlocked Chapters (${unlockedChapters.length} of 15)`;
     }
-    const found = CHAPTERS_DATA.find((ch) => ch.id === selectedLessonId);
+    const found = chapters.find((ch) => ch.id === selectedLessonId);
     return found ? `Chapter ${found.id} (第${found.id}课) — ${found.subtitleAr}` : `Chapter ${selectedLessonId}`;
-  }, [selectedLessonId, unlockedChapters.length]);
+  }, [chapters, selectedLessonId, unlockedChapters.length]);
 
   const fileScopeTag = useMemo(() => {
     if (selectedLessonId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All_Ch1-15'
         : `Unlocked_${unlockedChapters.length}Ch`;
     }
     return `Ch${selectedLessonId}`;
-  }, [selectedLessonId, unlockedChapters.length]);
+  }, [chapters.length, selectedLessonId, unlockedChapters.length]);
 
   const handlePlayExample = (exampleId: string, hanzi: string, rate: 1.0 | 0.7) => {
     const key = `${exampleId}-${rate}`;
@@ -260,7 +259,7 @@ export function GrammarCollectionTab({ onSelectLockedChapter }: GrammarCollectio
               All Chapters ({totalUnlockedGrammarCount} rules)
             </button>
 
-            {CHAPTERS_DATA.map((ch) => {
+            {chapters.map((ch) => {
               const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
               const isActive = selectedLessonId === ch.id;
               return (

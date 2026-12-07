@@ -17,10 +17,11 @@ import {
 } from 'lucide-react';
 import { STORAGE_KEYS } from '../../config/appConfig';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { HSK_RADICALS_DATA, RadicalItem } from '../../data/radicalsData';
+import { ChapterData } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
 import { speakChinese } from '../../utils/speech';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 import { RadicalIllustration } from './RadicalIllustration';
 
 interface RadicalsExplorerLabProps {
@@ -284,7 +285,7 @@ function buildCharToRadicalIdsMap(): Map<string, Set<string>> {
 }
 
 /** Build a lookup of character -> { pinyin, meaning } from bonusDrillChars + single-char fallback + curriculum vocab */
-function buildCharGlossMap(): Map<string, { pinyin: string; meaning: string }> {
+function buildCharGlossMap(chapters: ChapterData[]): Map<string, { pinyin: string; meaning: string }> {
   const map = new Map<string, { pinyin: string; meaning: string }>();
   for (const [ch, info] of Object.entries(SINGLE_CHAR_GLOSS_FALLBACK)) {
     map.set(ch, info);
@@ -294,7 +295,7 @@ function buildCharGlossMap(): Map<string, { pinyin: string; meaning: string }> {
       map.set(bonus.char, { pinyin: bonus.pinyin, meaning: bonus.meaning });
     }
   }
-  for (const ch of CHAPTERS_DATA) {
+  for (const ch of chapters) {
     for (const vocab of ch.vocab) {
       const cleaned = vocab.hanzi.replace(/[^\u4e00-\u9fff]/g, '');
       if (cleaned.length === 1 && !map.has(cleaned)) {
@@ -425,7 +426,20 @@ function generateMultiSelectQuestions(
 }
 
 export function RadicalsExplorerLab({ onPracticeWord }: RadicalsExplorerLabProps) {
-  const { currentStudent, unlockedAccess, showPinyin, recordLabDrillSession } = useApp();
+  const {
+    chapters,
+    currentStudent,
+    unlockedAccess,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
+    showPinyin,
+    recordLabDrillSession,
+  } = useApp();
+
+  useEffect(() => {
+    void ensureUnlockedChaptersLoaded();
+  }, [ensureUnlockedChaptersLoaded]);
 
   const [labMode, setLabMode] = useState<LabMode>('explore');
   const [selectedRadicalId, setSelectedRadicalId] = useState<string>(HSK_RADICALS_DATA[0].id);
@@ -442,7 +456,7 @@ export function RadicalsExplorerLab({ onPracticeWord }: RadicalsExplorerLabProps
 
   // Precomputed maps for drill generation
   const charToRadicalIds = useMemo(() => buildCharToRadicalIdsMap(), []);
-  const charGlossMap = useMemo(() => buildCharGlossMap(), []);
+  const charGlossMap = useMemo(() => buildCharGlossMap(chapters), [chapters]);
 
   // Drill session state
   const [drillType, setDrillType] = useState<RadicalDrillType>('meaning');
@@ -450,7 +464,7 @@ export function RadicalsExplorerLab({ onPracticeWord }: RadicalsExplorerLabProps
     generateMeaningQuestions()
   );
   const [multiSelectQuestions, setMultiSelectQuestions] = useState<MultiSelectDrillQuestion[]>(() =>
-    generateMultiSelectQuestions(buildCharToRadicalIdsMap(), buildCharGlossMap())
+    generateMultiSelectQuestions(buildCharToRadicalIdsMap(), buildCharGlossMap([]))
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
@@ -466,8 +480,8 @@ export function RadicalsExplorerLab({ onPracticeWord }: RadicalsExplorerLabProps
   const sessionLoggedRef = useRef<boolean>(false);
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   const activeRadical: RadicalItem = useMemo(
@@ -965,7 +979,15 @@ export function RadicalsExplorerLab({ onPracticeWord }: RadicalsExplorerLabProps
                 </span>
               </div>
 
-              {activeWords.length === 0 ? (
+              {(isHydratingChapters || curriculumLoadError) && activeWords.length === 0 ? (
+                <CurriculumLoadingState
+                  compact
+                  title="Loading unlocked chapter vocabulary..."
+                  subtitle="Fetching your authorized HSK 1 words so matching characters appear below."
+                  error={curriculumLoadError}
+                  onRetry={() => void ensureUnlockedChaptersLoaded()}
+                />
+              ) : activeWords.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-[#D6CEBA] dark:border-[#3A3530] p-6 text-center space-y-1.5">
                   <p className="text-sm font-medium text-[#1C1917] dark:text-[#F5F2EB]">
                     No words with {activeRadical.radical} appear in your currently unlocked chapters yet.

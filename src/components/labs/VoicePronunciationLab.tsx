@@ -15,10 +15,10 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { ChapterData } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
 import { speakChinese, stopChineseSpeech } from '../../utils/speech';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 import { RubyChinese } from '../RubyChinese';
 
 interface VoicePronunciationLabProps {
@@ -172,11 +172,19 @@ export function VoicePronunciationLab({
   initialChapterId,
   onSelectLockedChapter,
 }: VoicePronunciationLabProps) {
-  const { unlockedAccess, showPinyin, togglePinyin } = useApp();
+  const {
+    chapters,
+    unlockedAccess,
+    loadingChapterIds,
+    curriculumLoadError,
+    ensureChapterLoaded,
+    showPinyin,
+    togglePinyin,
+  } = useApp();
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   const defaultChapterId = useMemo(() => {
@@ -222,9 +230,22 @@ export function VoicePronunciationLab({
     () =>
       unlockedChapters.find((ch) => ch.id === selectedChapterId) ??
       unlockedChapters[0] ??
-      CHAPTERS_DATA[0],
-    [selectedChapterId, unlockedChapters]
+      chapters[0],
+    [chapters, selectedChapterId, unlockedChapters]
   );
+
+  useEffect(() => {
+    if (activeChapter && isChapterUnlocked(unlockedAccess, activeChapter.id)) {
+      void ensureChapterLoaded(activeChapter.id);
+    }
+  }, [activeChapter, unlockedAccess, ensureChapterLoaded]);
+
+  const isChapterHydrating =
+    Boolean(activeChapter) &&
+    activeChapter.vocab.length === 0 &&
+    activeChapter.sentences.length === 0 &&
+    (((activeChapter.vocabCount ?? 0) + (activeChapter.sentenceCount ?? 0)) > 0 ||
+      loadingChapterIds.includes(activeChapter.id));
 
   const items = useMemo<SpeakingTargetItem[]>(() => {
     if (practiceType === 'vocab') {
@@ -440,7 +461,7 @@ export function VoicePronunciationLab({
               }`}
             >
               <BookOpen className="w-4 h-4 shrink-0" />
-              <span>Chapter Vocabulary ({activeChapter.vocab.length})</span>
+              <span>Chapter Vocabulary ({activeChapter.vocabCount ?? activeChapter.vocab.length})</span>
             </button>
 
             <button
@@ -455,7 +476,10 @@ export function VoicePronunciationLab({
               }`}
             >
               <MessageSquareText className="w-4 h-4 shrink-0" />
-              <span>Sentences & Dialogues ({activeChapter.sentences.length})</span>
+              <span>
+                Sentences & Dialogues (
+                {activeChapter.sentenceCount ?? activeChapter.sentences.length})
+              </span>
             </button>
           </div>
 
@@ -475,7 +499,7 @@ export function VoicePronunciationLab({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {CHAPTERS_DATA.map((ch) => {
+          {chapters.map((ch) => {
             const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
             const isActive = activeChapter.id === ch.id;
             return (
@@ -502,6 +526,14 @@ export function VoicePronunciationLab({
       </div>
 
       {/* Interactive speaking practice workspace */}
+      {(isChapterHydrating || (curriculumLoadError && items.length === 0)) ? (
+        <CurriculumLoadingState
+          title={`Loading ${activeChapter.titleAr} Speaking Deck...`}
+          subtitle="Fetching authorized Chinese audio phrases securely into memory."
+          error={curriculumLoadError}
+          onRetry={() => void ensureChapterLoaded(activeChapter.id)}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Quick item picker sidebar */}
         <aside className="order-2 lg:order-1 lg:col-span-4 rounded-xl border border-[#1C1917]/12 dark:border-[#F5F2EB]/12 bg-white dark:bg-[#1E1C1A] overflow-hidden">
@@ -773,6 +805,7 @@ export function VoicePronunciationLab({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

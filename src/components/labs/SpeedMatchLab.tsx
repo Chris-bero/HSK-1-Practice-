@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { STORAGE_KEYS } from '../../config/appConfig';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { ChapterData, VocabItem } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
 import {
@@ -21,6 +20,7 @@ import {
   playMatchSuccessTone,
   playRoundFinishTone,
 } from '../../utils/gameAudio';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 
 interface SpeedMatchLabProps {
   initialChapterId?: number;
@@ -87,11 +87,21 @@ export function SpeedMatchLab({
   initialChapterId,
   onSelectLockedChapter,
 }: SpeedMatchLabProps) {
-  const { currentStudent, unlockedAccess, showPinyin } = useApp();
+  const {
+    chapters,
+    currentStudent,
+    unlockedAccess,
+    loadingChapterIds,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureChapterLoaded,
+    ensureUnlockedChaptersLoaded,
+    showPinyin,
+  } = useApp();
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   const defaultChapterId = useMemo(() => {
@@ -140,6 +150,19 @@ export function SpeedMatchLab({
   useEffect(() => {
     setPersonalBest(loadPersonalBest(currentStudent?.id));
   }, [currentStudent?.id]);
+
+  useEffect(() => {
+    if (scope === 'all-unlocked') {
+      void ensureUnlockedChaptersLoaded();
+    } else if (isChapterUnlocked(unlockedAccess, selectedChapterId)) {
+      void ensureChapterLoaded(selectedChapterId);
+    }
+  }, [scope, selectedChapterId, unlockedAccess, ensureChapterLoaded, ensureUnlockedChaptersLoaded]);
+
+  const isScopeLoading =
+    scope === 'all-unlocked'
+      ? isHydratingChapters
+      : loadingChapterIds.includes(selectedChapterId);
 
   // Active vocabulary pool deduplicated by Hanzi
   const vocabPool = useMemo<VocabItem[]>(() => {
@@ -434,7 +457,7 @@ export function SpeedMatchLab({
 
         {scope === 'chapter' && (
           <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#1C1917]/8 dark:border-[#F5F2EB]/8">
-            {CHAPTERS_DATA.map((ch) => {
+            {chapters.map((ch) => {
               const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
               const isSelected = selectedChapterId === ch.id;
               return (
@@ -481,9 +504,25 @@ export function SpeedMatchLab({
             </p>
           </div>
 
+          {(isScopeLoading || (curriculumLoadError && vocabPool.length === 0)) && (
+            <div className="max-w-lg mx-auto text-left">
+              <CurriculumLoadingState
+                compact
+                title="Loading Speed Match vocabulary pool..."
+                subtitle="Fetching unlocked words into memory so you can start the round."
+                error={curriculumLoadError}
+                onRetry={() =>
+                  void (scope === 'all-unlocked'
+                    ? ensureUnlockedChaptersLoaded()
+                    : ensureChapterLoaded(selectedChapterId))
+                }
+              />
+            </div>
+          )}
+
           <button
             type="button"
-            disabled={vocabPool.length < 3}
+            disabled={vocabPool.length < 3 || isScopeLoading}
             onClick={startRound}
             className="inline-flex items-center justify-center gap-2.5 px-8 py-3.5 min-h-[48px] rounded-lg bg-[#B91C1C] hover:bg-[#991B1B] dark:bg-[#EF4444] dark:hover:bg-[#DC2626] text-white text-base font-bold transition-colors disabled:opacity-45"
           >

@@ -14,12 +14,12 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { ChapterData } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
 import { downloadDialoguesWordDoc } from '../../utils/exportCollectionsDocs';
 import { speakChinese, stopChineseSpeech } from '../../utils/speech';
 import { BookmarkNoteControls } from '../BookmarkNoteControls';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 import { RubyChinese } from '../RubyChinese';
 
 interface DialoguesCollectionTabProps {
@@ -29,7 +29,15 @@ interface DialoguesCollectionTabProps {
 export function DialoguesCollectionTab({
   onSelectLockedChapter,
 }: DialoguesCollectionTabProps) {
-  const { unlockedAccess, showPinyin, togglePinyin } = useApp();
+  const {
+    chapters,
+    unlockedAccess,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
+    showPinyin,
+    togglePinyin,
+  } = useApp();
 
   const [selectedChapterId, setSelectedChapterId] = useState<'all' | number>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -37,8 +45,8 @@ export function DialoguesCollectionTab({
   const [wordExported, setWordExported] = useState(false);
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   useEffect(() => {
@@ -57,7 +65,7 @@ export function DialoguesCollectionTab({
   }, []);
 
   const totalUnlockedSentences = useMemo(
-    () => unlockedChapters.reduce((sum, ch) => sum + ch.sentences.length, 0),
+    () => unlockedChapters.reduce((sum, ch) => sum + (ch.sentenceCount ?? ch.sentences.length), 0),
     [unlockedChapters]
   );
 
@@ -68,8 +76,9 @@ export function DialoguesCollectionTab({
 
   const filteredChapters = useMemo<ChapterData[]>(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return scopedChapters;
-    return scopedChapters
+    const withSentences = scopedChapters.filter((ch) => ch.sentences.length > 0);
+    if (!q) return withSentences;
+    return withSentences
       .map((ch) => ({
         ...ch,
         sentences: ch.sentences.filter(
@@ -89,22 +98,22 @@ export function DialoguesCollectionTab({
 
   const activeScopeLabelAr = useMemo(() => {
     if (selectedChapterId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All Chapters (Chapter 1 – Chapter 15)'
         : `All Unlocked Chapters (${unlockedChapters.length} of 15)`;
     }
-    const found = CHAPTERS_DATA.find((ch) => ch.id === selectedChapterId);
+    const found = chapters.find((ch) => ch.id === selectedChapterId);
     return found ? `Chapter ${found.id} (第${found.id}课) — ${found.subtitleAr}` : `Chapter ${selectedChapterId}`;
-  }, [selectedChapterId, unlockedChapters.length]);
+  }, [chapters, selectedChapterId, unlockedChapters.length]);
 
   const fileScopeTag = useMemo(() => {
     if (selectedChapterId === 'all') {
-      return unlockedChapters.length === CHAPTERS_DATA.length
+      return unlockedChapters.length === chapters.length
         ? 'All_Ch1-15'
         : `Unlocked_${unlockedChapters.length}Ch`;
     }
     return `Ch${selectedChapterId}`;
-  }, [selectedChapterId, unlockedChapters.length]);
+  }, [chapters.length, selectedChapterId, unlockedChapters.length]);
 
   const handlePlaySentence = (sentenceId: string, hanzi: string, rate: 1.0 | 0.7) => {
     const key = `${sentenceId}-${rate}`;
@@ -268,14 +277,15 @@ export function DialoguesCollectionTab({
               All Unlocked Chapters ({totalUnlockedSentences} sentences)
             </button>
 
-            {CHAPTERS_DATA.map((ch) => {
+            {chapters.map((ch) => {
               const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
               const isActive = selectedChapterId === ch.id;
+              const sentenceCount = ch.sentenceCount ?? ch.sentences.length;
               return (
                 <button
                   key={ch.id}
                   type="button"
-                  title={`Chapter ${ch.id}: ${ch.subtitleAr} (${ch.sentences.length} sentences)`}
+                  title={`Chapter ${ch.id}: ${ch.subtitleAr} (${sentenceCount} sentences)`}
                   onClick={() => handleSelectChapter(ch)}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg border text-xs font-bold transition-colors whitespace-nowrap tabular-nums ${
                     !unlocked
@@ -309,7 +319,14 @@ export function DialoguesCollectionTab({
 
       {/* On-screen grouped sentences */}
       <div className="no-print space-y-6">
-        {filteredChapters.length === 0 ? (
+        {(isHydratingChapters || curriculumLoadError) && filteredChapters.length === 0 ? (
+          <CurriculumLoadingState
+            title="Loading Chapter Dialogues..."
+            subtitle="Fetching your authorized sentences and dialogues securely into memory."
+            error={curriculumLoadError}
+            onRetry={() => void ensureUnlockedChaptersLoaded()}
+          />
+        ) : filteredChapters.length === 0 ? (
           <div className="rounded-xl border border-[#1C1917]/12 dark:border-[#F5F2EB]/12 bg-white dark:bg-[#1E1C1A] py-12 text-center space-y-2">
             <p className="text-base font-bold text-[#1C1917] dark:text-[#F5F2EB]">
               No matching sentences found

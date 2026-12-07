@@ -54,7 +54,10 @@ export interface FinalExamScopeEstimate {
  * Estimates exact Final Exam question counts for a selected chapter scope,
  * ensuring zero repeated vocabulary, sentences, reading passages, or T/F items.
  */
-export function estimateFinalExamScope(chapterIds: number[]): FinalExamScopeEstimate {
+export function estimateFinalExamScope(
+  chapterIds: number[],
+  chaptersData: ChapterData[] = CHAPTERS_DATA
+): FinalExamScopeEstimate {
   if (chapterIds.length === 0) {
     return {
       partCounts: [
@@ -73,7 +76,7 @@ export function estimateFinalExamScope(chapterIds: number[]): FinalExamScopeEsti
   }
 
   const idSet = new Set<number>(chapterIds);
-  const selected = CHAPTERS_DATA.filter((c) => idSet.has(c.id));
+  const selected = chaptersData.filter((c) => idSet.has(c.id));
   const vocabTotal = selected.reduce((sum, c) => sum + c.vocab.length, 0);
   const validBlankTotal = selected.reduce(
     (sum, c) =>
@@ -667,17 +670,18 @@ function buildFinalPartFive(
 export function generateFinalExam(
   modelId: FinalExamModelId,
   rawChapterIds: number[],
-  randomNonce?: number
+  randomNonce?: number,
+  chaptersData: ChapterData[] = CHAPTERS_DATA
 ): FinalExamPaper {
   const sortedChapterIds = Array.from(new Set(rawChapterIds))
-    .filter((id) => CHAPTERS_DATA.some((c) => c.id === id))
+    .filter((id) => chaptersData.some((c) => c.id === id))
     .sort((a, b) => a - b);
 
   const effectiveChapterIds =
-    sortedChapterIds.length > 0 ? sortedChapterIds : CHAPTERS_DATA.map((c) => c.id);
+    sortedChapterIds.length > 0 ? sortedChapterIds : chaptersData.map((c) => c.id);
 
   const chapterIdSet = new Set<number>(effectiveChapterIds);
-  const selectedChapters: ChapterData[] = CHAPTERS_DATA.filter((c) => chapterIdSet.has(c.id));
+  const selectedChapters: ChapterData[] = chaptersData.filter((c) => chapterIdSet.has(c.id));
 
   const vocabPool: ScopedVocab[] = selectedChapters.flatMap((ch) =>
     ch.vocab.map((v) => ({ ...v, chapterId: ch.id }))

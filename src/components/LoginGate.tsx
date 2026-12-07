@@ -159,7 +159,7 @@ export function LoginGate() {
       const configuredUrl = getConfiguredSheetsUrl();
       const verification = await verifyStudentFromSheet(cleanedName, cleanedCode);
 
-      if (verification.status === 'device_locked') {
+      if (verification.status === 'device_locked' || verification.status === 'banned') {
         setErrorMsg(verification.message);
         return;
       }

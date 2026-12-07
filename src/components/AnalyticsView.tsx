@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { ALL_DRILL_TYPES, CHAPTERS_DATA, DRILL_METADATA } from '../data/chaptersData';
+import { ALL_DRILL_TYPES, DRILL_METADATA } from '../data/chaptersData';
 import { formatStudyDuration } from '../hooks/useActiveStudyTimer';
 import { GOOGLE_SCRIPT_WEB_APP_URL } from '../services/sheetsSync';
 
@@ -35,7 +35,7 @@ function formatDrillSeconds(totalSeconds: number): string {
 }
 
 export function AnalyticsView({ onStartMistakeReview }: AnalyticsViewProps) {
-  const { currentStudent, progress, analytics, lastSyncResult } = useApp();
+  const { chapters, currentStudent, progress, analytics, lastSyncResult } = useApp();
 
   if (!currentStudent || !progress) return null;
 
@@ -260,11 +260,13 @@ export function AnalyticsView({ onStartMistakeReview }: AnalyticsViewProps) {
         </div>
 
         <div className="divide-y divide-[#1C1917]/8 dark:divide-[#F5F2EB]/8">
-          {CHAPTERS_DATA.map((chapter) => {
+          {chapters.map((chapter) => {
             const st = progress.chapterStats[chapter.id];
             const completion = analytics.getChapterCompletion(chapter.id);
             const accuracy = analytics.getChapterAccuracy(chapter.id);
-            const isEmpty = chapter.vocab.length === 0 && chapter.sentences.length === 0;
+            const isEmpty =
+              (chapter.vocabCount ?? chapter.vocab.length) === 0 &&
+              (chapter.sentenceCount ?? chapter.sentences.length) === 0;
 
             return (
               <div

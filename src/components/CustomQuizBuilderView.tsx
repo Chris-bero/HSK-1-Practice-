@@ -14,10 +14,11 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA, DRILL_METADATA } from '../data/chaptersData';
+import { DRILL_METADATA } from '../data/chaptersData';
 import { ChapterData, CustomQuizConfig, DrillType, QuizMode } from '../types';
 import { isChapterUnlocked } from '../utils/accessControl';
 import { countAvailableQuestionsForConfig } from '../utils/drillGenerators';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import { LockedAccessModal } from './LockedAccessModal';
 
 interface CustomQuizBuilderViewProps {
@@ -158,17 +159,30 @@ export function CustomQuizBuilderView({
   onStartCustomQuiz,
   onBack,
 }: CustomQuizBuilderViewProps) {
-  const { unlockedAccess } = useApp();
+  const {
+    unlockedAccess,
+    chapters,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
+  } = useApp();
   const [lockedChapterModal, setLockedChapterModal] = useState<ChapterData | null>(null);
+
+  useEffect(() => {
+    void ensureUnlockedChaptersLoaded();
+  }, [ensureUnlockedChaptersLoaded]);
 
   const populatedUnlockedChapterIds = useMemo(
     () =>
-      CHAPTERS_DATA.filter(
-        (ch) =>
-          (ch.vocab.length > 0 || ch.sentences.length > 0) &&
-          isChapterUnlocked(unlockedAccess, ch.id)
-      ).map((ch) => ch.id),
-    [unlockedAccess]
+      chapters
+        .filter(
+          (ch) =>
+            ((ch.vocabCount ?? ch.vocab.length) > 0 ||
+              (ch.sentenceCount ?? ch.sentences.length) > 0) &&
+            isChapterUnlocked(unlockedAccess, ch.id)
+        )
+        .map((ch) => ch.id),
+    [chapters, unlockedAccess]
   );
 
   const [selectedChapterIds, setSelectedChapterIds] = useState<number[]>(
@@ -186,8 +200,8 @@ export function CustomQuizBuilderView({
   }, [populatedUnlockedChapterIds]);
 
   const availableQuestionsCount = useMemo(
-    () => countAvailableQuestionsForConfig(CHAPTERS_DATA, selectedChapterIds, drillScope),
-    [selectedChapterIds, drillScope]
+    () => countAvailableQuestionsForConfig(chapters, selectedChapterIds, drillScope),
+    [chapters, selectedChapterIds, drillScope]
   );
 
   const effectiveQuestionCount =
@@ -271,6 +285,16 @@ export function CustomQuizBuilderView({
         </div>
       </div>
 
+      {(isHydratingChapters || curriculumLoadError) && (
+        <CurriculumLoadingState
+          compact
+          title="Loading unlocked chapters into memory..."
+          subtitle="Fetching chapter vocabulary and sentences for custom question counts."
+          error={curriculumLoadError}
+          onRetry={() => void ensureUnlockedChaptersLoaded()}
+        />
+      )}
+
       {/* 1. Chapter Selection */}
       <div className="rounded-xl border border-[#1C1917]/10 dark:border-[#F5F2EB]/10 bg-white dark:bg-[#1E1C1A] p-6 sm:p-7 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1C1917]/8 dark:border-[#F5F2EB]/8 pb-4">
@@ -305,8 +329,10 @@ export function CustomQuizBuilderView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {CHAPTERS_DATA.map((chapter) => {
-            const isEmpty = chapter.vocab.length === 0 && chapter.sentences.length === 0;
+          {chapters.map((chapter) => {
+            const vocabCount = chapter.vocabCount ?? chapter.vocab.length;
+            const sentenceCount = chapter.sentenceCount ?? chapter.sentences.length;
+            const isEmpty = vocabCount === 0 && sentenceCount === 0;
             const isUnlocked = isChapterUnlocked(unlockedAccess, chapter.id);
             const isSelected = isUnlocked && selectedChapterIds.includes(chapter.id);
 
@@ -348,7 +374,7 @@ export function CustomQuizBuilderView({
                         ? 'Locked · Click to unlock'
                         : isEmpty
                           ? 'Coming soon'
-                          : `${chapter.vocab.length} vocab · ${chapter.sentences.length} sentences`}
+                          : `${vocabCount} vocab · ${sentenceCount} sentences`}
                     </p>
                   </div>
                 </div>
@@ -409,7 +435,7 @@ export function CustomQuizBuilderView({
             </div>
           </div>
           <span className="text-xs font-bold tabular-nums text-[#57534E] dark:text-[#A8A29E] shrink-0">
-            {countAvailableQuestionsForConfig(CHAPTERS_DATA, selectedChapterIds, 'all')} Qs
+            {countAvailableQuestionsForConfig(chapters, selectedChapterIds, 'all')} Qs
           </span>
         </button>
 
@@ -443,7 +469,7 @@ export function CustomQuizBuilderView({
                   {group.drills.map((item) => {
                     const meta = DRILL_METADATA[item.type];
                     const countForDrill = countAvailableQuestionsForConfig(
-                      CHAPTERS_DATA,
+                      chapters,
                       selectedChapterIds,
                       item.type
                     );

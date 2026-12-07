@@ -12,11 +12,12 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../../context/AppContext';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 import {
   WrongQuestionSummaryItem,
   WrongQuestionsSummaryModal,
 } from '../WrongQuestionsSummaryModal';
-import { CHAPTERS_DATA, DRILL_METADATA } from '../../data/chaptersData';
+import { DRILL_METADATA } from '../../data/chaptersData';
 import {
   ChapterData,
   CustomQuizConfig,
@@ -69,7 +70,16 @@ function formatStopwatch(totalSeconds: number): string {
 }
 
 export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) {
-  const { showPinyin, progress, recordCompletedSession, addDrillElapsedTime } = useApp();
+  const {
+    showPinyin,
+    progress,
+    chapters,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureChaptersLoaded,
+    recordCompletedSession,
+    addDrillElapsedTime,
+  } = useApp();
 
   const mode: QuizMode =
     source.kind === 'chapter'
@@ -88,18 +98,44 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
     () => progress?.mistakes ?? []
   );
 
+  const requiredChapterIds = useMemo(() => {
+    if (source.kind === 'chapter') return [source.chapter.id];
+    if (source.kind === 'custom') return source.config.chapterIds;
+    return Array.from(new Set(mistakesSnapshot.map((m) => m.chapterId)));
+  }, [source, mistakesSnapshot]);
+
+  const missingChapterIds = useMemo(() => {
+    const chapterMap = new Map(chapters.map((c) => [c.id, c]));
+    return requiredChapterIds.filter((id) => {
+      const ch = chapterMap.get(id);
+      if (!ch) return false;
+      const expected = (ch.vocabCount ?? 0) + (ch.sentenceCount ?? 0);
+      return expected > 0 && ch.vocab.length === 0 && ch.sentences.length === 0;
+    });
+  }, [chapters, requiredChapterIds]);
+
+  useEffect(() => {
+    if (missingChapterIds.length > 0) {
+      void ensureChaptersLoaded(missingChapterIds);
+    }
+  }, [missingChapterIds, ensureChaptersLoaded]);
+
   const questions = useMemo<DrillQuestion[]>(() => {
     if (retryQuestionsOverride && retryQuestionsOverride.length > 0) {
       return retryQuestionsOverride;
     }
+    if (missingChapterIds.length > 0) {
+      return [];
+    }
     if (source.kind === 'chapter') {
-      return generateDrillQuestions(source.chapter, source.drillKey);
+      const liveChapter = chapters.find((c) => c.id === source.chapter.id) ?? source.chapter;
+      return generateDrillQuestions(liveChapter, source.drillKey);
     }
     if (source.kind === 'custom') {
-      return generateCustomQuizQuestions(CHAPTERS_DATA, source.config);
+      return generateCustomQuizQuestions(chapters, source.config);
     }
-    return generateMistakeReviewQuestions(CHAPTERS_DATA, mistakesSnapshot);
-  }, [retryQuestionsOverride, source, mistakesSnapshot, sessionSeed]);
+    return generateMistakeReviewQuestions(chapters, mistakesSnapshot);
+  }, [retryQuestionsOverride, missingChapterIds.length, source, chapters, mistakesSnapshot, sessionSeed]);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, QuestionAnswerRecord>>({});
@@ -172,8 +208,8 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
   }, []);
 
   const chapterTitleMap = useMemo(
-    () => new Map(CHAPTERS_DATA.map((ch) => [ch.id, ch.titleAr])),
-    []
+    () => new Map(chapters.map((ch) => [ch.id, ch.titleAr])),
+    [chapters]
   );
 
   const sessionContextLabel = useMemo(() => {
@@ -414,6 +450,25 @@ export function DrillSessionRunner({ source, onExit }: DrillSessionRunnerProps) 
       );
     }
   };
+
+  if (missingChapterIds.length > 0 && (!retryQuestionsOverride || retryQuestionsOverride.length === 0)) {
+    return (
+      <section className="mx-auto max-w-3xl px-4 sm:px-6 py-12">
+        <CurriculumLoadingState
+          title="Loading Drill Content..."
+          subtitle={
+            isHydratingChapters
+              ? 'Fetching chapter vocabulary and sentences into session memory.'
+              : 'Preparing your practice session...'
+          }
+          error={curriculumLoadError}
+          onRetry={() => void ensureChaptersLoaded(missingChapterIds)}
+          onBack={handleExitClick}
+          backLabel="Go Back"
+        />
+      </section>
+    );
+  }
 
   if (questions.length === 0) {
     return (

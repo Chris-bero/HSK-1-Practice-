@@ -410,6 +410,7 @@
         display: flex;
         align-items: center;
         gap: 10px;
+        flex-wrap: wrap;
         flex-shrink: 0;
       }
 
@@ -1991,6 +1992,71 @@
         }
       }
 
+      /* Teacher Login Gate Modal */
+      body.teacher-locked .app-shell {
+        filter: blur(8px);
+        pointer-events: none;
+        user-select: none;
+      }
+
+      #teacherLoginBackdrop {
+        z-index: 80;
+        background-color: rgba(15, 23, 42, 0.72);
+        backdrop-filter: blur(8px);
+      }
+
+      #settingsModalBackdrop {
+        z-index: 90;
+      }
+
+      .teacher-gate-card {
+        max-width: 440px;
+        width: 100%;
+      }
+
+      .teacher-gate-seal {
+        width: 44px;
+        height: 44px;
+        border-radius: var(--radius-md);
+        background-color: var(--accent);
+        color: #FFFFFF;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 22px;
+        font-weight: 700;
+        flex-shrink: 0;
+      }
+
+      .teacher-key-field-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+
+      .teacher-key-field-wrap .input {
+        width: 100%;
+        padding-right: 76px;
+      }
+
+      .teacher-key-toggle-btn {
+        position: absolute;
+        right: 8px;
+        padding: 5px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border);
+        background-color: var(--surface-subtle);
+        color: var(--ink-secondary);
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .teacher-key-toggle-btn:hover {
+        color: var(--ink);
+        border-color: var(--border-strong);
+      }
+
       @media (prefers-reduced-motion: reduce) {
         *,
         *::before,
@@ -2134,6 +2200,10 @@
             <span>Appearance</span>
             <span id="themeToggleLabel">Dark Mode</span>
           </button>
+          <button type="button" id="teacherLogoutBtn" class="sidebar-util-btn">
+            <span>Lock Dashboard</span>
+            <span class="tone-crimson">Sign Out</span>
+          </button>
         </div>
       </aside>
 
@@ -2172,6 +2242,9 @@
           </div>
 
           <div class="topbar-actions">
+            <button type="button" id="syncCurriculumBtn" class="btn">
+              <span id="syncCurriculumBtnLabel">Sync Curriculum to Server</span>
+            </button>
             <button type="button" id="refreshBtn" class="btn btn-primary">
               <span id="refreshBtnLabel">Refresh Data</span>
             </button>
@@ -2616,6 +2689,26 @@
 
           <!-- ==================== Tab 2: Chapters & Daily Drills Analytics ==================== -->
           <section id="panelChapters" class="tab-panel hidden" role="tabpanel" aria-labelledby="navTabChapters">
+            <!-- Server Curriculum Storage & Sync -->
+            <div class="panel-surface">
+              <div class="panel-header">
+                <div>
+                  <h2 class="panel-title">Server-Side Curriculum Storage (Google Sheets &ldquo;Curriculum&rdquo; Tab)</h2>
+                  <p class="panel-subtitle" id="curriculumSyncStatusMeta">
+                    All 15 chapter payloads are delivered on demand after authenticated student login, device validation, and permission checks.
+                  </p>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <span id="curriculumSyncStatusBadge" style="font-size:12.5px;font-weight:800;padding:5px 10px;border-radius:999px;border:1px solid var(--border);background:var(--surface-subtle)">
+                    Server Status: Checking...
+                  </span>
+                  <button type="button" id="syncCurriculumPanelBtn" class="btn btn-primary btn-sm">
+                    <span id="syncCurriculumPanelBtnLabel">Sync Curriculum to Server</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <!-- Class Weak Spots & Strengths -->
             <div class="panel-surface">
               <div class="panel-header">
@@ -2789,6 +2882,9 @@
                 </div>
               </div>
               <div class="danger-zone-actions">
+                <button type="button" id="toggleBanStudentBtn" class="btn btn-sm btn-danger-outline">
+                  Ban Student
+                </button>
                 <button type="button" id="deactivateStudentBtn" class="btn btn-sm">
                   Deactivate (Lock All)
                 </button>
@@ -3011,9 +3107,68 @@
       </div>
     </div>
 
+    <!-- ==================== Teacher Login Gate Modal ==================== -->
+    <div
+      id="teacherLoginBackdrop"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="teacherLoginModalTitle"
+    >
+      <div class="modal-dialog teacher-gate-card">
+        <div class="modal-header">
+          <div style="display:flex;align-items:center;gap:12px">
+            <span class="teacher-gate-seal font-hanzi" aria-hidden="true">师</span>
+            <div>
+              <h2 id="teacherLoginModalTitle" class="modal-title">Teacher Portal Sign In</h2>
+              <div class="modal-meta">Server-verified access for HSK 3.0 Level 1 Management</div>
+            </div>
+          </div>
+        </div>
+        <form id="teacherLoginForm" class="modal-body" novalidate>
+          <p style="margin:0;font-size:13px;color:var(--ink-secondary);line-height:1.55">
+            Enter your instructor master key (<code>TEACHER_KEY</code> configured in Google Apps Script) to load student records and manage chapter access.
+          </p>
+
+          <div>
+            <label for="teacherKeyInput" style="display:block;font-weight:700;margin-bottom:6px">
+              Teacher Master Key
+            </label>
+            <div class="teacher-key-field-wrap">
+              <input
+                id="teacherKeyInput"
+                type="password"
+                dir="ltr"
+                class="input font-mono"
+                autocomplete="current-password"
+                placeholder="Enter TEACHER_KEY"
+              />
+              <button type="button" id="toggleTeacherKeyVisBtn" class="teacher-key-toggle-btn">
+                Show
+              </button>
+            </div>
+          </div>
+
+          <div id="teacherLoginError" class="error-banner" role="alert"></div>
+
+          <button type="submit" id="teacherLoginSubmitBtn" class="btn btn-primary" style="width:100%;justify-content:center;min-height:44px">
+            <span id="teacherLoginSubmitLabel">Unlock Teacher Dashboard</span>
+          </button>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border)">
+            <span style="font-size:11.5px;color:var(--ink-muted)">Stored in browser session only</span>
+            <button type="button" id="teacherGateOpenSettingsBtn" class="btn btn-sm">
+              Configure Web App URL
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Toast Notification Container -->
     <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 
+    <script id="curriculumSeedData" type="application/json">[{"id":1,"chineseNumeral":"一","titleAr":"Chapter 1","subtitleAr":"Greetings & Introductions (AI小语，你好！)","vocab":[{"id":"c1-v1","hanzi":"你好","pinyin":"nǐ hǎo","arabic":"hello","toneVariants":["nī hǎo","nǐ hào"],"similarSyllables":["lǐ hǎo","nǐ hāo"]},{"id":"c1-v2","hanzi":"王老师","pinyin":"Wáng lǎoshī","arabic":"Teacher Wang","toneVariants":["Wǎng lǎoshī","Wáng lǎoshí"],"similarSyllables":["Huáng lǎoshī","Wáng lǎoxī"]},{"id":"c1-v3","hanzi":"大家","pinyin":"dàjiā","arabic":"everyone / everybody","toneVariants":["dǎjiā","dàjià"],"similarSyllables":["tàjiā","dàqiā"]},{"id":"c1-v4","hanzi":"好","pinyin":"hǎo","arabic":"good / fine / well","toneVariants":["hāo","hào"],"similarSyllables":["kǎo","hǒu"]},{"id":"c1-v5","hanzi":"学生","pinyin":"xuéshēng","arabic":"student","toneVariants":["xuěshēng","xuéshěng"],"similarSyllables":["xiéshēng","xuésēng"]},{"id":"c1-v6","hanzi":"们","pinyin":"men","arabic":"plural suffix (for people)","toneVariants":["mén","měn"],"similarSyllables":["ben","me"]},{"id":"c1-v7","hanzi":"老师","pinyin":"lǎoshī","arabic":"teacher","toneVariants":["lāoshī","lǎoshí"],"similarSyllables":["nǎoshī","lǎoxī"]},{"id":"c1-v8","hanzi":"您","pinyin":"nín","arabic":"you (polite)","toneVariants":["nīn","nǐn"],"similarSyllables":["lín","níng"]},{"id":"c1-v9","hanzi":"你们","pinyin":"nǐmen","arabic":"you (plural)","toneVariants":["nīmen","nìmen"],"similarSyllables":["lǐmen","wǒmen"]},{"id":"c1-v10","hanzi":"谢谢","pinyin":"xièxie","arabic":"thank you","toneVariants":["xiēxie","xiěxie"],"similarSyllables":["xuèxue","jièjie"]},{"id":"c1-v11","hanzi":"不客气","pinyin":"bú kèqi","arabic":"you're welcome","toneVariants":["bù kèqi","bú kěqi"],"similarSyllables":["pú kèqi","bú gèqi"]},{"id":"c1-v12","hanzi":"同学","pinyin":"tóngxué","arabic":"classmate","toneVariants":["tōngxué","tǒngxué"],"similarSyllables":["dóngxué","tóngxié"]},{"id":"c1-v13","hanzi":"再见","pinyin":"zàijiàn","arabic":"goodbye / see you again","toneVariants":["zǎijiàn","zàijiān"],"similarSyllables":["càijiàn","zàiqiàn"]}],"sentences":[{"id":"c1-s1","hanzi":"AI小语，你好！","pinyin":"AI Xiǎoyǔ, nǐ hǎo!","arabic":"Hello, AI Xiaoyu!","segments":["AI","小语","，","你好","！"],"targetBlank":"你好","blankDistractors":["同学","老师","学生"]},{"id":"c1-s2","hanzi":"你好，王老师！","pinyin":"Nǐ hǎo, Wáng lǎoshī!","arabic":"Hello, Teacher Wang!","segments":["你好","，","王老师","！"],"targetBlank":"王老师","blankDistractors":["谢谢","不客气","好"]},{"id":"c1-s3","hanzi":"同学，你好！","pinyin":"Tóngxué, nǐ hǎo!","arabic":"Hello, classmate!","segments":["同学","，","你好","！"],"targetBlank":"同学","blankDistractors":["谢谢","不客气","好"]},{"id":"c1-s4","hanzi":"他学习很好。","pinyin":"Tā xuéxí hěn hǎo.","arabic":"He studies very well.","segments":["他","学习","很","好","。"],"targetBlank":"好","blankDistractors":["老师","同学","学生"]},{"id":"c1-s5","hanzi":"我中文不好。","pinyin":"Wǒ Zhōngwén bù hǎo.","arabic":"My Chinese is not good.","segments":["我","中文","不","好","。"],"targetBlank":"好","blankDistractors":["老师","同学","们"]},{"id":"c1-s6","hanzi":"他是李老师的学生。","pinyin":"Tā shì Lǐ lǎoshī de xuéshēng.","arabic":"He is Teacher Li's student.","segments":["他","是","李老师","的","学生","。"],"targetBlank":"学生","blankDistractors":["你好","再见","谢谢"]},{"id":"c1-s7","hanzi":"你们学校有多少学生？","pinyin":"Nǐmen xuéxiào yǒu duōshao xuéshēng?","arabic":"How many students are in your school?","segments":["你们","学校","有","多少","学生","？"],"targetBlank":"你们","blankDistractors":["你好","再见","谢谢"]},{"id":"c1-s8","hanzi":"他们正在上课。","pinyin":"Tāmen zhèngzài shàngkè.","arabic":"They are in class right now.","segments":["他们","正在","上课","。"],"targetBlank":"他们","blankDistractors":["你好","再见","不客气"]},{"id":"c1-s9","hanzi":"她是我的中文老师。","pinyin":"Tā shì wǒ de Zhōngwén lǎoshī.","arabic":"She is my Chinese teacher.","segments":["她","是","我","的","中文","老师","。"],"targetBlank":"老师","blankDistractors":["你好","再见","谢谢"]},{"id":"c1-s10","hanzi":"您去哪儿？","pinyin":"Nín qù nǎr?","arabic":"Where are you going? (polite)","segments":["您","去","哪儿","？"],"targetBlank":"您","blankDistractors":["好","再见","谢谢"]},{"id":"c1-s11","hanzi":"你们是哪里人？","pinyin":"Nǐmen shì nǎlǐ rén?","arabic":"Where are you all from?","segments":["你们","是","哪里","人","？"],"targetBlank":"你们","blankDistractors":["好","再见","不客气"]},{"id":"c1-s12","hanzi":"我和他是同学。","pinyin":"Wǒ hé tā shì tóngxué.","arabic":"He and I are classmates.","segments":["我","和","他","是","同学","。"],"targetBlank":"同学","blankDistractors":["你好","再见","谢谢"]},{"id":"c1-s13","hanzi":"再见，明天见！","pinyin":"Zàijiàn, míngtiān jiàn!","arabic":"Goodbye, see you tomorrow!","segments":["再见","，","明天","见","！"],"targetBlank":"再见","blankDistractors":["学生","老师","同学"]},{"id":"c1-s14","hanzi":"我下班了，再见。","pinyin":"Wǒ xiàbān le, zàijiàn.","arabic":"I am off work now, goodbye.","segments":["我","下班","了","，","再见","。"],"targetBlank":"再见","blankDistractors":["学生","老师","们"]}]},{"id":2,"chineseNumeral":"二","titleAr":"Chapter 2","subtitleAr":"My Name Is Li Wen (我叫李文)","vocab":[{"id":"c2-v1","hanzi":"请问","pinyin":"qǐngwèn","syllables":[{"hanzi":"请","pinyin":"qǐng","tone":3},{"hanzi":"问","pinyin":"wèn","tone":4}],"arabic":"excuse me / may I ask","partOfSpeech":"v."},{"id":"c2-v2","hanzi":"你","pinyin":"nǐ","syllables":[{"hanzi":"你","pinyin":"nǐ","tone":3}],"arabic":"you (singular)","partOfSpeech":"pron."},{"id":"c2-v3","hanzi":"叫","pinyin":"jiào","syllables":[{"hanzi":"叫","pinyin":"jiào","tone":4}],"arabic":"to be called","partOfSpeech":"v."},{"id":"c2-v4","hanzi":"什么","pinyin":"shénme","syllables":[{"hanzi":"什","pinyin":"shén","tone":2},{"hanzi":"么","pinyin":"me","tone":5}],"arabic":"what","partOfSpeech":"pron."},{"id":"c2-v5","hanzi":"名字","pinyin":"míngzi","syllables":[{"hanzi":"名","pinyin":"míng","tone":2},{"hanzi":"字","pinyin":"zi","tone":5}],"arabic":"name","partOfSpeech":"n."},{"id":"c2-v6","hanzi":"我","pinyin":"wǒ","syllables":[{"hanzi":"我","pinyin":"wǒ","tone":3}],"arabic":"I / me","partOfSpeech":"pron."},{"id":"c2-v7","hanzi":"不","pinyin":"bù","syllables":[{"hanzi":"不","pinyin":"bù","tone":4}],"arabic":"no / not","partOfSpeech":"adv."},{"id":"c2-v8","hanzi":"是","pinyin":"shì","syllables":[{"hanzi":"是","pinyin":"shì","tone":4}],"arabic":"to be","partOfSpeech":"v."},{"id":"c2-v9","hanzi":"对不起","pinyin":"duìbuqǐ","syllables":[{"hanzi":"对","pinyin":"duì","tone":4},{"hanzi":"不","pinyin":"bu","tone":5},{"hanzi":"起","pinyin":"qǐ","tone":3}],"arabic":"sorry / excuse me","partOfSpeech":"v."},{"id":"c2-v10","hanzi":"没关系","pinyin":"méi guānxi","syllables":[{"hanzi":"没","pinyin":"méi","tone":2},{"hanzi":"关","pinyin":"guān","tone":1},{"hanzi":"系","pinyin":"xi","tone":5}],"arabic":"it's okay / no problem","partOfSpeech":"v."},{"id":"c2-v11","hanzi":"没事","pinyin":"méishì","syllables":[{"hanzi":"没","pinyin":"méi","tone":2},{"hanzi":"事","pinyin":"shì","tone":4}],"arabic":"it's nothing / no worries","partOfSpeech":"v."},{"id":"c2-v12","hanzi":"很","pinyin":"hěn","syllables":[{"hanzi":"很","pinyin":"hěn","tone":3}],"arabic":"very","partOfSpeech":"adv."},{"id":"c2-v13","hanzi":"高兴","pinyin":"gāoxìng","syllables":[{"hanzi":"高","pinyin":"gāo","tone":1},{"hanzi":"兴","pinyin":"xìng","tone":4}],"arabic":"happy / glad","partOfSpeech":"adj."},{"id":"c2-v14","hanzi":"认识","pinyin":"rènshi","syllables":[{"hanzi":"认","pinyin":"rèn","tone":4},{"hanzi":"识","pinyin":"shi","tone":5}],"arabic":"to know / to meet","partOfSpeech":"v."},{"id":"c2-v15","hanzi":"也","pinyin":"yě","syllables":[{"hanzi":"也","pinyin":"yě","tone":3}],"arabic":"also / too","partOfSpeech":"adv."}],"sentences":[{"id":"c2-s1","hanzi":"请问，你叫什么名字？","pinyin":"Qǐngwèn, nǐ jiào shénme míngzi?","arabic":"Excuse me, what is your name?","segments":["请问","，","你","叫","什么","名字","？"],"targetBlank":"什么","blankDistractors":["高兴","认识","没关系"]},{"id":"c2-s2","hanzi":"我叫陈天中。","pinyin":"Wǒ jiào Chén Tiānzhōng.","arabic":"My name is Chen Tianzhong.","segments":["我","叫","陈天中","。"],"targetBlank":"叫","blankDistractors":["名字","什么","高兴"]},{"id":"c2-s3","hanzi":"请问，您是王老师吗？","pinyin":"Qǐngwèn, nín shì Wáng lǎoshī ma?","arabic":"Excuse me, are you Teacher Wang?","segments":["请问","，","您","是","王老师","吗","？"],"targetBlank":"请问","blankDistractors":["名字","高兴","没事"]},{"id":"c2-s4","hanzi":"请问超市在哪儿？","pinyin":"Qǐngwèn chāoshì zài nǎr?","arabic":"Excuse me, where is the supermarket?","segments":["请问","超市","在","哪儿","？"],"targetBlank":"请问","blankDistractors":["名字","高兴","没关系"]},{"id":"c2-s5","hanzi":"她的名字叫什么？","pinyin":"Tā de míngzi jiào shénme?","arabic":"What is her name?","segments":["她","的","名字","叫","什么","？"],"targetBlank":"名字","blankDistractors":["认识","高兴","对不起"]},{"id":"c2-s6","hanzi":"你的猫叫什么名字？","pinyin":"Nǐ de māo jiào shénme míngzi?","arabic":"What is your cat's name?","segments":["你","的","猫","叫","什么","名字","？"],"targetBlank":"叫","blankDistractors":["很","也","不"]},{"id":"c2-s7","hanzi":"这个名字真好。","pinyin":"Zhège míngzi zhēn hǎo.","arabic":"This name is really nice.","segments":["这个","名字","真","好","。"],"targetBlank":"名字","blankDistractors":["请问","认识","没关系"]},{"id":"c2-s8","hanzi":"我不是安妮，我是白家月。","pinyin":"Wǒ bú shì Ānnī, wǒ shì Bái Jiāyuè.","arabic":"I am not Annie; I am Bai Jiayue.","segments":["我","不","是","安妮","，","我","是","白家月","。"],"targetBlank":"是","blankDistractors":["名字","什么","高兴"]},{"id":"c2-s9","hanzi":"你好！我叫李文。","pinyin":"Nǐ hǎo! Wǒ jiào Lǐ Wén.","arabic":"Hello! My name is Li Wen.","segments":["你好","！","我","叫","李文","。"],"targetBlank":"我","blankDistractors":["什么","高兴","没关系"]},{"id":"c2-s10","hanzi":"很高兴认识你。","pinyin":"Hěn gāoxìng rènshi nǐ.","arabic":"Very glad to meet you.","segments":["很","高兴","认识","你","。"],"targetBlank":"高兴","blankDistractors":["名字","什么","请问"]},{"id":"c2-s11","hanzi":"认识你我也很高兴。","pinyin":"Rènshi nǐ wǒ yě hěn gāoxìng.","arabic":"I am very glad to meet you too.","segments":["认识","你","我","也","很","高兴","。"],"targetBlank":"也","blankDistractors":["什么","名字","请问"]},{"id":"c2-s12","hanzi":"我们很高兴。","pinyin":"Wǒmen hěn gāoxìng.","arabic":"We are very happy.","segments":["我们","很","高兴","。"],"targetBlank":"很","blankDistractors":["叫","是","认识"]},{"id":"c2-s13","hanzi":"你为什么不高兴？","pinyin":"Nǐ wèishénme bù gāoxìng?","arabic":"Why are you not happy?","segments":["你","为什么","不","高兴","？"],"targetBlank":"高兴","blankDistractors":["名字","请问","没关系"]},{"id":"c2-s14","hanzi":"你认识他吗？","pinyin":"Nǐ rènshi tā ma?","arabic":"Do you know him?","segments":["你","认识","他","吗","？"],"targetBlank":"认识","blankDistractors":["名字","什么","高兴"]},{"id":"c2-s15","hanzi":"我不认识他。","pinyin":"Wǒ bú rènshi tā.","arabic":"I do not know him.","segments":["我","不","认识","他","。"],"targetBlank":"认识","blankDistractors":["名字","什么","没关系"]},{"id":"c2-s16","hanzi":"你也认识她？","pinyin":"Nǐ yě rènshi tā?","arabic":"Do you know her too?","segments":["你","也","认识","她","？"],"targetBlank":"也","blankDistractors":["什么","名字","请问"]},{"id":"c2-s17","hanzi":"我是学生。","pinyin":"Wǒ shì xuéshēng.","arabic":"I am a student.","segments":["我","是","学生","。"],"targetBlank":"是","blankDistractors":["很","也","什么"]},{"id":"c2-s18","hanzi":"这个名字不好。","pinyin":"Zhège míngzi bù hǎo.","arabic":"This name is not good.","segments":["这个","名字","不","好","。"],"targetBlank":"不","blankDistractors":["叫","是","认识"]}]},{"id":3,"chineseNumeral":"三","titleAr":"Chapter 3","subtitleAr":"I Am Chinese (我是中国人)","vocab":[{"id":"c3-v1","hanzi":"人","pinyin":"rén","syllables":[{"hanzi":"人","pinyin":"rén","tone":2}],"arabic":"person / people","partOfSpeech":"n."},{"id":"c3-v2","hanzi":"的","pinyin":"de","syllables":[{"hanzi":"的","pinyin":"de","tone":5}],"arabic":"possessive / attributive particle","partOfSpeech":"part."},{"id":"c3-v3","hanzi":"中国","pinyin":"Zhōngguó","syllables":[{"hanzi":"中","pinyin":"Zhōng","tone":1},{"hanzi":"国","pinyin":"guó","tone":2}],"arabic":"China","partOfSpeech":"prop. n."},{"id":"c3-v4","hanzi":"法国","pinyin":"Fǎguó","syllables":[{"hanzi":"法","pinyin":"Fǎ","tone":3},{"hanzi":"国","pinyin":"guó","tone":2}],"arabic":"France","partOfSpeech":"prop. n."},{"id":"c3-v5","hanzi":"中文","pinyin":"Zhōngwén","syllables":[{"hanzi":"中","pinyin":"Zhōng","tone":1},{"hanzi":"文","pinyin":"wén","tone":2}],"arabic":"Chinese language","partOfSpeech":"prop. n."},{"id":"c3-v6","hanzi":"这","pinyin":"zhè","syllables":[{"hanzi":"这","pinyin":"zhè","tone":4}],"arabic":"this","partOfSpeech":"pron."},{"id":"c3-v7","hanzi":"谁","pinyin":"shéi","syllables":[{"hanzi":"谁","pinyin":"shéi","tone":2}],"arabic":"who","partOfSpeech":"pron."},{"id":"c3-v8","hanzi":"女朋友","pinyin":"nǚpéngyou","syllables":[{"hanzi":"女","pinyin":"nǚ","tone":3},{"hanzi":"朋","pinyin":"péng","tone":2},{"hanzi":"友","pinyin":"you","tone":5}],"arabic":"girlfriend","partOfSpeech":"n."},{"id":"c3-v9","hanzi":"哪","pinyin":"nǎ","syllables":[{"hanzi":"哪","pinyin":"nǎ","tone":3}],"arabic":"which","partOfSpeech":"pron."},{"id":"c3-v10","hanzi":"国","pinyin":"guó","syllables":[{"hanzi":"国","pinyin":"guó","tone":2}],"arabic":"country / nation","partOfSpeech":"n."},{"id":"c3-v11","hanzi":"她","pinyin":"tā","syllables":[{"hanzi":"她","pinyin":"tā","tone":1}],"arabic":"she / her","partOfSpeech":"pron."},{"id":"c3-v12","hanzi":"泰国","pinyin":"Tàiguó","syllables":[{"hanzi":"泰","pinyin":"Tài","tone":4},{"hanzi":"国","pinyin":"guó","tone":2}],"arabic":"Thailand","partOfSpeech":"prop. n."},{"id":"c3-v13","hanzi":"喂","pinyin":"wèi","syllables":[{"hanzi":"喂","pinyin":"wèi","tone":4}],"arabic":"hello (on the phone) / hey","partOfSpeech":"int."},{"id":"c3-v14","hanzi":"姐姐","pinyin":"jiějie","syllables":[{"hanzi":"姐","pinyin":"jiě","tone":3},{"hanzi":"姐","pinyin":"jie","tone":5}],"arabic":"older sister","partOfSpeech":"n."},{"id":"c3-v15","hanzi":"工作","pinyin":"gōngzuò","syllables":[{"hanzi":"工","pinyin":"gōng","tone":1},{"hanzi":"作","pinyin":"zuò","tone":4}],"arabic":"work / job","partOfSpeech":"n."},{"id":"c3-v16","hanzi":"还","pinyin":"hái","syllables":[{"hanzi":"还","pinyin":"hái","tone":2}],"arabic":"still / also","partOfSpeech":"adv."},{"id":"c3-v17","hanzi":"忙","pinyin":"máng","syllables":[{"hanzi":"忙","pinyin":"máng","tone":2}],"arabic":"busy","partOfSpeech":"adj."},{"id":"c3-v18","hanzi":"吗","pinyin":"ma","syllables":[{"hanzi":"吗","pinyin":"ma","tone":5}],"arabic":"yes/no question particle","partOfSpeech":"part."},{"id":"c3-v19","hanzi":"对","pinyin":"duì","syllables":[{"hanzi":"对","pinyin":"duì","tone":4}],"arabic":"right / correct","partOfSpeech":"adj."},{"id":"c3-v20","hanzi":"太","pinyin":"tài","syllables":[{"hanzi":"太","pinyin":"tài","tone":4}],"arabic":"too / extremely","partOfSpeech":"adv."},{"id":"c3-v21","hanzi":"我们","pinyin":"wǒmen","syllables":[{"hanzi":"我","pinyin":"wǒ","tone":3},{"hanzi":"们","pinyin":"men","tone":5}],"arabic":"we / us","partOfSpeech":"pron."},{"id":"c3-v22","hanzi":"想","pinyin":"xiǎng","syllables":[{"hanzi":"想","pinyin":"xiǎng","tone":3}],"arabic":"to miss / to think of","partOfSpeech":"v."}],"sentences":[{"id":"c3-s1","hanzi":"我是中国人。","pinyin":"Wǒ shì Zhōngguó rén.","arabic":"I am Chinese.","segments":["我","是","中国","人","。"],"targetBlank":"人","blankDistractors":["忙","吗","喂"]},{"id":"c3-s2","hanzi":"我的中文老师也是中国人。","pinyin":"Wǒ de Zhōngwén lǎoshī yě shì Zhōngguó rén.","arabic":"My Chinese teacher is also Chinese.","segments":["我","的","中文","老师","也","是","中国","人","。"],"targetBlank":"的","blankDistractors":["吗","忙","想"]},{"id":"c3-s3","hanzi":"他是一个好人。","pinyin":"Tā shì yí gè hǎo rén.","arabic":"He is a good person.","segments":["他","是","一个","好","人","。"],"targetBlank":"人","blankDistractors":["工作","中文","泰国"]},{"id":"c3-s4","hanzi":"王老师是他的老师。","pinyin":"Wáng lǎoshī shì tā de lǎoshī.","arabic":"Teacher Wang is his teacher.","segments":["王老师","是","他","的","老师","。"],"targetBlank":"的","blankDistractors":["吗","忙","太"]},{"id":"c3-s5","hanzi":"他在中国学习。","pinyin":"Tā zài Zhōngguó xuéxí.","arabic":"He studies in China.","segments":["他","在","中国","学习","。"],"targetBlank":"中国","blankDistractors":["忙","谁","吗"]},{"id":"c3-s6","hanzi":"我认识一个法国人。","pinyin":"Wǒ rènshi yí gè Fǎguó rén.","arabic":"I know a French person.","segments":["我","认识","一个","法国","人","。"],"targetBlank":"法国","blankDistractors":["工作","忙","谁"]},{"id":"c3-s7","hanzi":"同学们一起学中文。","pinyin":"Tóngxuémen yìqǐ xué Zhōngwén.","arabic":"The classmates study Chinese together.","segments":["同学们","一起","学","中文","。"],"targetBlank":"中文","blankDistractors":["姐姐","女朋友","忙"]},{"id":"c3-s8","hanzi":"这是谁？","pinyin":"Zhè shì shéi?","arabic":"Who is this?","segments":["这","是","谁","？"],"targetBlank":"谁","blankDistractors":["忙","的","吗"]},{"id":"c3-s9","hanzi":"这是我女朋友。","pinyin":"Zhè shì wǒ nǚpéngyou.","arabic":"This is my girlfriend.","segments":["这","是","我","女朋友","。"],"targetBlank":"女朋友","blankDistractors":["中国","泰国","工作"]},{"id":"c3-s10","hanzi":"你女朋友是哪国人？","pinyin":"Nǐ nǚpéngyou shì nǎ guó rén?","arabic":"What nationality is your girlfriend?","segments":["你","女朋友","是","哪","国","人","？"],"targetBlank":"哪","blankDistractors":["忙","吗","想"]},{"id":"c3-s11","hanzi":"她也是泰国人。","pinyin":"Tā yě shì Tàiguó rén.","arabic":"She is Thai too.","segments":["她","也","是","泰国","人","。"],"targetBlank":"泰国","blankDistractors":["工作","忙","吗"]},{"id":"c3-s12","hanzi":"谁认识法国人？","pinyin":"Shéi rènshi Fǎguó rén?","arabic":"Who knows a French person?","segments":["谁","认识","法国","人","？"],"targetBlank":"谁","blankDistractors":["忙","吗","太"]},{"id":"c3-s13","hanzi":"我想去泰国。","pinyin":"Wǒ xiǎng qù Tàiguó.","arabic":"I want to go to Thailand.","segments":["我","想","去","泰国","。"],"targetBlank":"泰国","blankDistractors":["忙","吗","姐姐"]},{"id":"c3-s14","hanzi":"她姐姐是我同学。","pinyin":"Tā jiějie shì wǒ tóngxué.","arabic":"Her older sister is my classmate.","segments":["她","姐姐","是","我","同学","。"],"targetBlank":"姐姐","blankDistractors":["中国","忙","吗"]},{"id":"c3-s15","hanzi":"你喜欢什么工作？","pinyin":"Nǐ xǐhuan shénme gōngzuò?","arabic":"What kind of work do you like?","segments":["你","喜欢","什么","工作","？"],"targetBlank":"工作","blankDistractors":["忙","吗","喂"]},{"id":"c3-s16","hanzi":"你工作还忙吗？","pinyin":"Nǐ gōngzuò hái máng ma?","arabic":"Are you still busy with work?","segments":["你","工作","还","忙","吗","？"],"targetBlank":"吗","blankDistractors":["的","谁","哪"]},{"id":"c3-s17","hanzi":"她还在泰国吗？","pinyin":"Tā hái zài Tàiguó ma?","arabic":"Is she still in Thailand?","segments":["她","还","在","泰国","吗","？"],"targetBlank":"还","blankDistractors":["的","谁","工作"]},{"id":"c3-s18","hanzi":"我今天不忙。","pinyin":"Wǒ jīntiān bù máng.","arabic":"I am not busy today.","segments":["我","今天","不","忙","。"],"targetBlank":"忙","blankDistractors":["人","国","谁"]},{"id":"c3-s19","hanzi":"你有工作吗？","pinyin":"Nǐ yǒu gōngzuò ma?","arabic":"Do you have a job?","segments":["你","有","工作","吗","？"],"targetBlank":"工作","blankDistractors":["忙","太","还"]},{"id":"c3-s20","hanzi":"我们一起去上学。","pinyin":"Wǒmen yìqǐ qù shàngxué.","arabic":"We go to school together.","segments":["我们","一起","去","上学","。"],"targetBlank":"我们","blankDistractors":["忙","吗","太"]},{"id":"c3-s21","hanzi":"我不太忙，我们很想你。","pinyin":"Wǒ bú tài máng, wǒmen hěn xiǎng nǐ.","arabic":"I am not too busy; we miss you very much.","segments":["我","不","太","忙","，","我们","很","想","你","。"],"targetBlank":"想","blankDistractors":["国","人","吗"]},{"id":"c3-s22","hanzi":"我也想你们。","pinyin":"Wǒ yě xiǎng nǐmen.","arabic":"I miss you all too.","segments":["我","也","想","你们","。"],"targetBlank":"想","blankDistractors":["忙","吗","的"]}]},{"id":4,"chineseNumeral":"四","titleAr":"Chapter 4","subtitleAr":"I Have Two Children (我有两个孩子)","vocab":[{"id":"c4-v1","hanzi":"有","pinyin":"yǒu","syllables":[{"hanzi":"有","pinyin":"yǒu","tone":3}],"arabic":"to have / there is","partOfSpeech":"v."},{"id":"c4-v2","hanzi":"多少","pinyin":"duōshao","syllables":[{"hanzi":"多","pinyin":"duō","tone":1},{"hanzi":"少","pinyin":"shao","tone":5}],"arabic":"how many / how much","partOfSpeech":"pron."},{"id":"c4-v3","hanzi":"个","pinyin":"gè","syllables":[{"hanzi":"个","pinyin":"gè","tone":4}],"arabic":"general measure word","partOfSpeech":"m."},{"id":"c4-v4","hanzi":"哥哥","pinyin":"gēge","syllables":[{"hanzi":"哥","pinyin":"gē","tone":1},{"hanzi":"哥","pinyin":"ge","tone":5}],"arabic":"older brother","partOfSpeech":"n."},{"id":"c4-v5","hanzi":"呢","pinyin":"ne","syllables":[{"hanzi":"呢","pinyin":"ne","tone":5}],"arabic":"and what about...? (question particle)","partOfSpeech":"part."},{"id":"c4-v6","hanzi":"没有","pinyin":"méiyǒu","syllables":[{"hanzi":"没","pinyin":"méi","tone":2},{"hanzi":"有","pinyin":"yǒu","tone":3}],"arabic":"do not have / there is not","partOfSpeech":"v."},{"id":"c4-v7","hanzi":"家","pinyin":"jiā","syllables":[{"hanzi":"家","pinyin":"jiā","tone":1}],"arabic":"family / home","partOfSpeech":"n."},{"id":"c4-v8","hanzi":"几","pinyin":"jǐ","syllables":[{"hanzi":"几","pinyin":"jǐ","tone":3}],"arabic":"how many (typically under 10)","partOfSpeech":"pron."},{"id":"c4-v9","hanzi":"口","pinyin":"kǒu","syllables":[{"hanzi":"口","pinyin":"kǒu","tone":3}],"arabic":"measure word for family members","partOfSpeech":"m."},{"id":"c4-v10","hanzi":"爸爸","pinyin":"bàba","syllables":[{"hanzi":"爸","pinyin":"bà","tone":4},{"hanzi":"爸","pinyin":"ba","tone":5}],"arabic":"father / dad","partOfSpeech":"n."},{"id":"c4-v11","hanzi":"妈妈","pinyin":"māma","syllables":[{"hanzi":"妈","pinyin":"mā","tone":1},{"hanzi":"妈","pinyin":"ma","tone":5}],"arabic":"mother / mom","partOfSpeech":"n."},{"id":"c4-v12","hanzi":"妹妹","pinyin":"mèimei","syllables":[{"hanzi":"妹","pinyin":"mèi","tone":4},{"hanzi":"妹","pinyin":"mei","tone":5}],"arabic":"younger sister","partOfSpeech":"n."},{"id":"c4-v13","hanzi":"和","pinyin":"hé","syllables":[{"hanzi":"和","pinyin":"hé","tone":2}],"arabic":"and","partOfSpeech":"conj."},{"id":"c4-v14","hanzi":"儿子","pinyin":"érzi","syllables":[{"hanzi":"儿","pinyin":"ér","tone":2},{"hanzi":"子","pinyin":"zi","tone":5}],"arabic":"son","partOfSpeech":"n."},{"id":"c4-v15","hanzi":"孩子","pinyin":"háizi","syllables":[{"hanzi":"孩","pinyin":"hái","tone":2},{"hanzi":"子","pinyin":"zi","tone":5}],"arabic":"child / children","partOfSpeech":"n."},{"id":"c4-v16","hanzi":"女儿","pinyin":"nǚ'ér","syllables":[{"hanzi":"女","pinyin":"nǚ","tone":3},{"hanzi":"儿","pinyin":"ér","tone":2}],"arabic":"daughter","partOfSpeech":"n."},{"id":"c4-v17","hanzi":"岁","pinyin":"suì","syllables":[{"hanzi":"岁","pinyin":"suì","tone":4}],"arabic":"years old (age)","partOfSpeech":"m."},{"id":"c4-v18","hanzi":"他","pinyin":"tā","syllables":[{"hanzi":"他","pinyin":"tā","tone":1}],"arabic":"he / him","partOfSpeech":"pron."},{"id":"c4-v19","hanzi":"今年","pinyin":"jīnnián","syllables":[{"hanzi":"今","pinyin":"jīn","tone":1},{"hanzi":"年","pinyin":"nián","tone":2}],"arabic":"this year","partOfSpeech":"n."},{"id":"c4-v20","hanzi":"多","pinyin":"duō","syllables":[{"hanzi":"多","pinyin":"duō","tone":1}],"arabic":"how (with adjectives, e.g. how old)","partOfSpeech":"pron."},{"id":"c4-v21","hanzi":"大","pinyin":"dà","syllables":[{"hanzi":"大","pinyin":"dà","tone":4}],"arabic":"old (of age) / big","partOfSpeech":"adj."}],"sentences":[{"id":"c4-s1","hanzi":"她有多少个学生？","pinyin":"Tā yǒu duōshao gè xuéshēng?","arabic":"How many students does she have?","segments":["她","有","多少","个","学生","？"],"targetBlank":"多少","blankDistractors":["呢","岁","大"]},{"id":"c4-s2","hanzi":"她有二十个学生。","pinyin":"Tā yǒu èrshí gè xuéshēng.","arabic":"She has twenty students.","segments":["她","有","二十","个","学生","。"],"targetBlank":"个","blankDistractors":["呢","和","多"]},{"id":"c4-s3","hanzi":"你有法国同学吗？","pinyin":"Nǐ yǒu Fǎguó tóngxué ma?","arabic":"Do you have French classmates?","segments":["你","有","法国","同学","吗","？"],"targetBlank":"有","blankDistractors":["岁","口","呢"]},{"id":"c4-s4","hanzi":"你还有多少钱？","pinyin":"Nǐ hái yǒu duōshao qián?","arabic":"How much money do you still have?","segments":["你","还","有","多少","钱","？"],"targetBlank":"多少","blankDistractors":["爸爸","今年","大"]},{"id":"c4-s5","hanzi":"我有两个哥哥，你呢？","pinyin":"Wǒ yǒu liǎng gè gēge, nǐ ne?","arabic":"I have two older brothers. What about you?","segments":["我","有","两个","哥哥","，","你","呢","？"],"targetBlank":"呢","blankDistractors":["岁","口","和"]},{"id":"c4-s6","hanzi":"我没有哥哥。","pinyin":"Wǒ méiyǒu gēge.","arabic":"I do not have an older brother.","segments":["我","没有","哥哥","。"],"targetBlank":"没有","blankDistractors":["今年","多少","大"]},{"id":"c4-s7","hanzi":"你家有几口人？","pinyin":"Nǐ jiā yǒu jǐ kǒu rén?","arabic":"How many people are in your family?","segments":["你","家","有","几","口","人","？"],"targetBlank":"口","blankDistractors":["岁","呢","大"]},{"id":"c4-s8","hanzi":"我家有四口人，爸爸、妈妈、妹妹和我。","pinyin":"Wǒ jiā yǒu sì kǒu rén, bàba, māma, mèimei hé wǒ.","arabic":"There are four people in my family: dad, mom, my younger sister, and me.","segments":["我","家","有","四","口","人","，","爸爸","、","妈妈","、","妹妹","和","我","。"],"targetBlank":"和","blankDistractors":["几","岁","多"]},{"id":"c4-s9","hanzi":"他是王老师的哥哥。","pinyin":"Tā shì Wáng lǎoshī de gēge.","arabic":"He is Teacher Wang's older brother.","segments":["他","是","王老师","的","哥哥","。"],"targetBlank":"哥哥","blankDistractors":["今年","多少","呢"]},{"id":"c4-s10","hanzi":"她家没有狗。","pinyin":"Tā jiā méiyǒu gǒu.","arabic":"Her family does not have a dog.","segments":["她","家","没有","狗","。"],"targetBlank":"家","blankDistractors":["岁","呢","大"]},{"id":"c4-s11","hanzi":"我爸爸的工作很忙。","pinyin":"Wǒ bàba de gōngzuò hěn máng.","arabic":"My dad's work is very busy.","segments":["我","爸爸","的","工作","很","忙","。"],"targetBlank":"爸爸","blankDistractors":["今年","多少","呢"]},{"id":"c4-s12","hanzi":"他妈妈在法国。","pinyin":"Tā māma zài Fǎguó.","arabic":"His mom is in France.","segments":["他","妈妈","在","法国","。"],"targetBlank":"妈妈","blankDistractors":["今年","多少","呢"]},{"id":"c4-s13","hanzi":"哥哥和妹妹一起学中文。","pinyin":"Gēge hé mèimei yìqǐ xué Zhōngwén.","arabic":"The older brother and younger sister study Chinese together.","segments":["哥哥","和","妹妹","一起","学","中文","。"],"targetBlank":"和","blankDistractors":["岁","口","几"]},{"id":"c4-s14","hanzi":"这是您儿子吗？","pinyin":"Zhè shì nín érzi ma?","arabic":"Is this your son? (polite)","segments":["这","是","您","儿子","吗","？"],"targetBlank":"儿子","blankDistractors":["今年","多少","呢"]},{"id":"c4-s15","hanzi":"我有两个孩子，一个儿子，一个女儿。","pinyin":"Wǒ yǒu liǎng gè háizi, yí gè érzi, yí gè nǚ'ér.","arabic":"I have two children: one son and one daughter.","segments":["我","有","两个","孩子","，","一个","儿子","，","一个","女儿","。"],"targetBlank":"孩子","blankDistractors":["今年","多少","呢"]},{"id":"c4-s16","hanzi":"您儿子几岁？","pinyin":"Nín érzi jǐ suì?","arabic":"How old is your son? (polite)","segments":["您","儿子","几","岁","？"],"targetBlank":"岁","blankDistractors":["家","和","呢"]},{"id":"c4-s17","hanzi":"他今年五岁。","pinyin":"Tā jīnnián wǔ suì.","arabic":"He is five years old this year.","segments":["他","今年","五","岁","。"],"targetBlank":"今年","blankDistractors":["没有","多少","呢"]},{"id":"c4-s18","hanzi":"您女儿多大？","pinyin":"Nín nǚ'ér duō dà?","arabic":"How old is your daughter? (polite)","segments":["您","女儿","多","大","？"],"targetBlank":"大","blankDistractors":["家","和","呢"]},{"id":"c4-s19","hanzi":"我们都是她的孩子。","pinyin":"Wǒmen dōu shì tā de háizi.","arabic":"We are all her children.","segments":["我们","都","是","她","的","孩子","。"],"targetBlank":"孩子","blankDistractors":["今年","多少","呢"]},{"id":"c4-s20","hanzi":"他是李老师的儿子。","pinyin":"Tā shì Lǐ lǎoshī de érzi.","arabic":"He is Teacher Li's son.","segments":["他","是","李老师","的","儿子","。"],"targetBlank":"儿子","blankDistractors":["今年","多少","呢"]},{"id":"c4-s21","hanzi":"今年他还在中国。","pinyin":"Jīnnián tā hái zài Zhōngguó.","arabic":"He is still in China this year.","segments":["今年","他","还","在","中国","。"],"targetBlank":"今年","blankDistractors":["没有","多少","大"]},{"id":"c4-s22","hanzi":"你几岁了？我十岁了。","pinyin":"Nǐ jǐ suì le? Wǒ shí suì le.","arabic":"How old are you? I am ten years old.","segments":["你","几","岁","了","？","我","十","岁","了","。"],"targetBlank":"几","blankDistractors":["家","和","呢"]}]},{"id":5,"chineseNumeral":"五","titleAr":"Chapter 5","subtitleAr":"Today I Have a Day Off (今天我休息)","vocab":[{"id":"c5-v1","hanzi":"今天","pinyin":"jīntiān","syllables":[{"hanzi":"今","pinyin":"jīn","tone":1},{"hanzi":"天","pinyin":"tiān","tone":1}],"arabic":"today","partOfSpeech":"n."},{"id":"c5-v2","hanzi":"号","pinyin":"hào","syllables":[{"hanzi":"号","pinyin":"hào","tone":4}],"arabic":"day of the month (spoken)","partOfSpeech":"m."},{"id":"c5-v3","hanzi":"月","pinyin":"yuè","syllables":[{"hanzi":"月","pinyin":"yuè","tone":4}],"arabic":"month","partOfSpeech":"n."},{"id":"c5-v4","hanzi":"日","pinyin":"rì","syllables":[{"hanzi":"日","pinyin":"rì","tone":4}],"arabic":"day of the month (written/formal)","partOfSpeech":"m."},{"id":"c5-v5","hanzi":"星期","pinyin":"xīngqī","syllables":[{"hanzi":"星","pinyin":"xīng","tone":1},{"hanzi":"期","pinyin":"qī","tone":1}],"arabic":"week","partOfSpeech":"n."},{"id":"c5-v6","hanzi":"星期日","pinyin":"Xīngqīrì","syllables":[{"hanzi":"星","pinyin":"Xīng","tone":1},{"hanzi":"期","pinyin":"qī","tone":1},{"hanzi":"日","pinyin":"rì","tone":4}],"arabic":"Sunday (formal)","partOfSpeech":"n."},{"id":"c5-v7","hanzi":"星期天","pinyin":"Xīngqītiān","syllables":[{"hanzi":"星","pinyin":"Xīng","tone":1},{"hanzi":"期","pinyin":"qī","tone":1},{"hanzi":"天","pinyin":"tiān","tone":1}],"arabic":"Sunday (spoken)","partOfSpeech":"n."},{"id":"c5-v8","hanzi":"休息","pinyin":"xiūxi","syllables":[{"hanzi":"休","pinyin":"xiū","tone":1},{"hanzi":"息","pinyin":"xi","tone":5}],"arabic":"to rest / to have a day off","partOfSpeech":"v."},{"id":"c5-v9","hanzi":"会","pinyin":"huì","syllables":[{"hanzi":"会","pinyin":"huì","tone":4}],"arabic":"can / to know how to (learned skill)","partOfSpeech":"mod."},{"id":"c5-v10","hanzi":"做饭","pinyin":"zuò fàn","syllables":[{"hanzi":"做","pinyin":"zuò","tone":4},{"hanzi":"饭","pinyin":"fàn","tone":4}],"arabic":"to cook / to prepare a meal","partOfSpeech":"v.-obj."},{"id":"c5-v11","hanzi":"做","pinyin":"zuò","syllables":[{"hanzi":"做","pinyin":"zuò","tone":4}],"arabic":"to make / to do","partOfSpeech":"v."},{"id":"c5-v12","hanzi":"面条儿","pinyin":"miàntiáor","syllables":[{"hanzi":"面","pinyin":"miàn","tone":4},{"hanzi":"条","pinyin":"tiáo","tone":2},{"hanzi":"儿","pinyin":"r","tone":5}],"arabic":"noodles","partOfSpeech":"n."},{"id":"c5-v13","hanzi":"饺子","pinyin":"jiǎozi","syllables":[{"hanzi":"饺","pinyin":"jiǎo","tone":3},{"hanzi":"子","pinyin":"zi","tone":5}],"arabic":"dumplings (jiaozi)","partOfSpeech":"n."},{"id":"c5-v14","hanzi":"一些","pinyin":"yìxiē","syllables":[{"hanzi":"一","pinyin":"yì","tone":4},{"hanzi":"些","pinyin":"xiē","tone":1}],"arabic":"some / a few","partOfSpeech":"num.-m."},{"id":"c5-v15","hanzi":"菜","pinyin":"cài","syllables":[{"hanzi":"菜","pinyin":"cài","tone":4}],"arabic":"dish / cuisine / vegetables","partOfSpeech":"n."},{"id":"c5-v16","hanzi":"下班","pinyin":"xiàbān","syllables":[{"hanzi":"下","pinyin":"xià","tone":4},{"hanzi":"班","pinyin":"bān","tone":1}],"arabic":"to get off work","partOfSpeech":"v."},{"id":"c5-v17","hanzi":"新","pinyin":"xīn","syllables":[{"hanzi":"新","pinyin":"xīn","tone":1}],"arabic":"new","partOfSpeech":"adj."},{"id":"c5-v18","hanzi":"电脑","pinyin":"diànnǎo","syllables":[{"hanzi":"电","pinyin":"diàn","tone":4},{"hanzi":"脑","pinyin":"nǎo","tone":3}],"arabic":"computer","partOfSpeech":"n."},{"id":"c5-v19","hanzi":"真","pinyin":"zhēn","syllables":[{"hanzi":"真","pinyin":"zhēn","tone":1}],"arabic":"really / truly","partOfSpeech":"adv."},{"id":"c5-v20","hanzi":"好看","pinyin":"hǎokàn","syllables":[{"hanzi":"好","pinyin":"hǎo","tone":3},{"hanzi":"看","pinyin":"kàn","tone":4}],"arabic":"good-looking / nice","partOfSpeech":"adj."},{"id":"c5-v21","hanzi":"喜欢","pinyin":"xǐhuan","syllables":[{"hanzi":"喜","pinyin":"xǐ","tone":3},{"hanzi":"欢","pinyin":"huan","tone":5}],"arabic":"to like","partOfSpeech":"v."},{"id":"c5-v22","hanzi":"它","pinyin":"tā","syllables":[{"hanzi":"它","pinyin":"tā","tone":1}],"arabic":"it","partOfSpeech":"pron."}],"sentences":[{"id":"c5-s1","hanzi":"今天9月8号。","pinyin":"Jīntiān jiǔ yuè bā hào.","arabic":"Today is September 8th.","segments":["今天","9","月","8","号","。"],"targetBlank":"月","blankDistractors":["喜欢","电脑","做饭"]},{"id":"c5-s2","hanzi":"今天是2026年3月6日。","pinyin":"Jīntiān shì èr líng èr liù nián sān yuè liù rì.","arabic":"Today is March 6, 2026.","segments":["今天","是","2026年","3","月","6","日","。"],"targetBlank":"日","blankDistractors":["菜","真","会"]},{"id":"c5-s3","hanzi":"我们3月1号上课。","pinyin":"Wǒmen sān yuè yī hào shàngkè.","arabic":"We start class on March 1st.","segments":["我们","3","月","1","号","上课","。"],"targetBlank":"号","blankDistractors":["饺子","好看","它"]},{"id":"c5-s4","hanzi":"明天是9月7日。","pinyin":"Míngtiān shì jiǔ yuè qī rì.","arabic":"Tomorrow is September 7th.","segments":["明天","是","9","月","7","日","。"],"targetBlank":"月","blankDistractors":["休息","下班","新"]},{"id":"c5-s5","hanzi":"今天星期几？","pinyin":"Jīntiān xīngqī jǐ?","arabic":"What day of the week is today?","segments":["今天","星期","几","？"],"targetBlank":"星期","blankDistractors":["电脑","饺子","喜欢"]},{"id":"c5-s6","hanzi":"星期日，今天我休息。","pinyin":"Xīngqīrì, jīntiān wǒ xiūxi.","arabic":"It is Sunday; I have the day off today.","segments":["星期日","，","今天","我","休息","。"],"targetBlank":"休息","blankDistractors":["电脑","面条儿","菜"]},{"id":"c5-s7","hanzi":"星期天我不上学。","pinyin":"Xīngqītiān wǒ bú shàngxué.","arabic":"I do not go to school on Sunday.","segments":["星期天","我","不","上学","。"],"targetBlank":"星期天","blankDistractors":["饺子","好看","做"]},{"id":"c5-s8","hanzi":"他想好好休息一下。","pinyin":"Tā xiǎng hǎohāo xiūxi yíxià.","arabic":"He wants to get some good rest.","segments":["他","想","好好","休息","一下","。"],"targetBlank":"休息","blankDistractors":["电脑","饺子","月"]},{"id":"c5-s9","hanzi":"你会做饭吗？","pinyin":"Nǐ huì zuò fàn ma?","arabic":"Do you know how to cook?","segments":["你","会","做饭","吗","？"],"targetBlank":"会","blankDistractors":["号","日","新"]},{"id":"c5-s10","hanzi":"我会做面条儿、饺子，也会做一些菜。","pinyin":"Wǒ huì zuò miàntiáor, jiǎozi, yě huì zuò yìxiē cài.","arabic":"I can make noodles, dumplings, and also some dishes.","segments":["我","会","做","面条儿","、","饺子","，","也","会","做","一些","菜","。"],"targetBlank":"一些","blankDistractors":["星期","下班","今天"]},{"id":"c5-s11","hanzi":"我会说中文。","pinyin":"Wǒ huì shuō Zhōngwén.","arabic":"I can speak Chinese.","segments":["我","会","说","中文","。"],"targetBlank":"会","blankDistractors":["号","菜","电脑"]},{"id":"c5-s12","hanzi":"妈妈今天做面条儿。","pinyin":"Māma jīntiān zuò miàntiáor.","arabic":"Mom is making noodles today.","segments":["妈妈","今天","做","面条儿","。"],"targetBlank":"面条儿","blankDistractors":["星期","下班","好看"]},{"id":"c5-s13","hanzi":"很多中国人喜欢吃饺子。","pinyin":"Hěn duō Zhōngguó rén xǐhuan chī jiǎozi.","arabic":"Many Chinese people like eating dumplings.","segments":["很多","中国人","喜欢","吃","饺子","。"],"targetBlank":"饺子","blankDistractors":["星期","下班","日"]},{"id":"c5-s14","hanzi":"她想学做菜。","pinyin":"Tā xiǎng xué zuò cài.","arabic":"She wants to learn how to cook dishes.","segments":["她","想","学","做","菜","。"],"targetBlank":"菜","blankDistractors":["星期","电脑","它"]},{"id":"c5-s15","hanzi":"同乐，下班吗？","pinyin":"Tónglè, xiàbān ma?","arabic":"Tongle, are you getting off work?","segments":["同乐","，","下班","吗","？"],"targetBlank":"下班","blankDistractors":["电脑","饺子","月"]},{"id":"c5-s16","hanzi":"她六点下班。","pinyin":"Tā liù diǎn xiàbān.","arabic":"She gets off work at six o'clock.","segments":["她","六点","下班","。"],"targetBlank":"下班","blankDistractors":["面条儿","电脑","新"]},{"id":"c5-s17","hanzi":"这是你的新电脑吗？","pinyin":"Zhè shì nǐ de xīn diànnǎo ma?","arabic":"Is this your new computer?","segments":["这","是","你","的","新","电脑","吗","？"],"targetBlank":"电脑","blankDistractors":["休息","下班","做饭"]},{"id":"c5-s18","hanzi":"我想要一个新电脑。","pinyin":"Wǒ xiǎng yào yí gè xīn diànnǎo.","arabic":"I want a new computer.","segments":["我","想要","一个","新","电脑","。"],"targetBlank":"新","blankDistractors":["日","号","真"]},{"id":"c5-s19","hanzi":"这件新衣服真好看！","pinyin":"Zhè jiàn xīn yīfu zhēn hǎokàn!","arabic":"This new piece of clothing looks really nice!","segments":["这件","新","衣服","真","好看","！"],"targetBlank":"好看","blankDistractors":["电脑","星期","做饭"]},{"id":"c5-s20","hanzi":"这个菜真好吃！","pinyin":"Zhège cài zhēn hǎochī!","arabic":"This dish is really delicious!","segments":["这个","菜","真","好吃","！"],"targetBlank":"真","blankDistractors":["电脑","星期","它"]},{"id":"c5-s21","hanzi":"我喜欢玩电脑。","pinyin":"Wǒ xǐhuan wán diànnǎo.","arabic":"I like playing on the computer.","segments":["我","喜欢","玩","电脑","。"],"targetBlank":"喜欢","blankDistractors":["星期","饺子","日"]},{"id":"c5-s22","hanzi":"我也很喜欢它。","pinyin":"Wǒ yě hěn xǐhuan tā.","arabic":"I like it very much too.","segments":["我","也","很","喜欢","它","。"],"targetBlank":"它","blankDistractors":["做饭","下班","星期"]}]},{"id":6,"chineseNumeral":"六","titleAr":"Chapter 6","subtitleAr":"What Is Your Phone Number? (你的手机号是多少？)","vocab":[{"id":"6-1","hanzi":"手机","pinyin":"shǒujī","arabic":"mobile phone / cell phone"},{"id":"6-2","hanzi":"电话","pinyin":"diànhuà","arabic":"telephone / phone call"},{"id":"6-3","hanzi":"号","pinyin":"hào","arabic":"number"},{"id":"6-4","hanzi":"明天","pinyin":"míngtiān","arabic":"tomorrow"},{"id":"6-5","hanzi":"去","pinyin":"qù","arabic":"to go"},{"id":"6-6","hanzi":"哪儿","pinyin":"nǎr","arabic":"where"},{"id":"6-7","hanzi":"想","pinyin":"xiǎng","arabic":"to want / would like to"},{"id":"6-8","hanzi":"超市","pinyin":"chāoshì","arabic":"supermarket"},{"id":"6-9","hanzi":"买","pinyin":"mǎi","arabic":"to buy"},{"id":"6-10","hanzi":"东西","pinyin":"dōngxi","arabic":"thing / stuff"},{"id":"6-11","hanzi":"些","pinyin":"xiē","arabic":"some / a few"},{"id":"6-12","hanzi":"牛奶","pinyin":"niúnǎi","arabic":"milk"},{"id":"6-13","hanzi":"吃","pinyin":"chī","arabic":"to eat"},{"id":"6-14","hanzi":"晚饭","pinyin":"wǎnfàn","arabic":"dinner"},{"id":"6-15","hanzi":"那边","pinyin":"nàbiān","arabic":"over there"},{"id":"6-16","hanzi":"包子","pinyin":"bāozi","arabic":"steamed stuffed buns (baozi)"},{"id":"6-17","hanzi":"非常","pinyin":"fēicháng","arabic":"very / extremely"},{"id":"6-18","hanzi":"好吃","pinyin":"hǎochī","arabic":"delicious / tasty"},{"id":"6-19","hanzi":"米饭","pinyin":"mǐfàn","arabic":"cooked rice"},{"id":"6-20","hanzi":"怎么","pinyin":"zěnme","arabic":"how"},{"id":"6-21","hanzi":"坐","pinyin":"zuò","arabic":"to take / to ride (transport)"},{"id":"6-22","hanzi":"出租车","pinyin":"chūzūchē","arabic":"taxi"},{"id":"6-23","hanzi":"西安饭店","pinyin":"Xī'ān Fàndiàn","arabic":"Xi'an Restaurant"}],"sentences":[{"id":"6-s1","hanzi":"家月，你的手机号是多少？","pinyin":"Jiāyuè, nǐ de shǒujīhào shì duōshao?","arabic":"Jiayue, what is your mobile phone number?","segments":["家月","，","你","的","手机号","是","多少","？"],"targetBlank":"家月","blankDistractors":["电话","明天","哪儿"]},{"id":"6-s2","hanzi":"我的手机号是+33 601493190。","pinyin":"Wǒ de shǒujīhào shì +33 601493190.","arabic":"My mobile phone number is +33 601493190.","segments":["我","的","手机号","是","+33 601493190","。"],"targetBlank":"手机号","blankDistractors":["去","哪儿","想"]},{"id":"6-s3","hanzi":"我的手机号是+86 13552721160。","pinyin":"Wǒ de shǒujīhào shì +86 13552721160.","arabic":"My mobile phone number is +86 13552721160.","segments":["我","的","手机号","是","+86 13552721160","。"],"targetBlank":"手机号","blankDistractors":["超市","买","东西"]},{"id":"6-s4","hanzi":"家月，明天你去哪儿？","pinyin":"Jiāyuè, míngtiān nǐ qù nǎr?","arabic":"Jiayue, where are you going tomorrow?","segments":["家月","，","明天","你","去","哪儿","？"],"targetBlank":"哪儿","blankDistractors":["好吃","米饭","怎么"]},{"id":"6-s5","hanzi":"我想去超市买东西。","pinyin":"Wǒ xiǎng qù chāoshì mǎi dōngxi.","arabic":"I want to go to the supermarket to buy some things.","segments":["我","想","去","超市","买","东西","。"],"targetBlank":"超市","blankDistractors":["号","些","吃"]},{"id":"6-s6","hanzi":"你去超市买什么？","pinyin":"Nǐ qù chāoshì mǎi shénme?","arabic":"What are you going to buy at the supermarket?","segments":["你","去","超市","买","什么","？"],"targetBlank":"超市","blankDistractors":["些","吃","坐"]},{"id":"6-s7","hanzi":"我想买些牛奶。","pinyin":"Wǒ xiǎng mǎi xiē niúnǎi.","arabic":"I want to buy some milk.","segments":["我","想","买","些","牛奶","。"],"targetBlank":"牛奶","blankDistractors":["西安饭店","手机","电话"]},{"id":"6-s8","hanzi":"星期天我们去哪儿吃晚饭？","pinyin":"Xīngqītiān wǒmen qù nǎr chī wǎnfàn?","arabic":"Where are we going for dinner on Sunday?","segments":["星期天","我们","去","哪儿","吃","晚饭","？"],"targetBlank":"晚饭","blankDistractors":["号","明天","去"]},{"id":"6-s9","hanzi":"我还想去西安饭店。","pinyin":"Wǒ hái xiǎng qù Xī'ān Fàndiàn.","arabic":"I still want to go to Xi'an Restaurant.","segments":["我","还","想","去","西安饭店","。"],"targetBlank":"西安饭店","blankDistractors":["去","哪儿","想"]},{"id":"6-s10","hanzi":"那边的包子非常好吃，我想吃包子。","pinyin":"Nàbiān de bāozi fēicháng hǎochī, wǒ xiǎng chī bāozi.","arabic":"The steamed buns over there are extremely delicious; I want to eat steamed buns.","segments":["那边","的","包子","非常","好吃","，","我","想","吃","包子","。"],"targetBlank":"包子","blankDistractors":["些","牛奶","吃"]},{"id":"6-s11","hanzi":"妈妈，我想吃米饭，不想吃包子。","pinyin":"Māma, wǒ xiǎng chī mǐfàn, bù xiǎng chī bāozi.","arabic":"Mom, I want to eat rice; I do not want to eat steamed buns.","segments":["妈妈","，","我","想","吃","米饭","，","不","想","吃","包子","。"],"targetBlank":"米饭","blankDistractors":["牛奶","吃","晚饭"]},{"id":"6-s12","hanzi":"好的。我们怎么去？","pinyin":"Hǎo de. Wǒmen zěnme qù?","arabic":"Okay. How shall we get there?","segments":["好的","。","我们","怎么","去","？"],"targetBlank":"怎么","blankDistractors":["吃","晚饭","那边"]},{"id":"6-s13","hanzi":"坐出租车去。","pinyin":"Zuò chūzūchē qù.","arabic":"Let us go by taxi.","segments":["坐","出租车","去","。"],"targetBlank":"出租车","blankDistractors":["非常","好吃","米饭"]},{"id":"6-s14","hanzi":"我们坐出租车去西安饭店。","pinyin":"Wǒmen zuò chūzūchē qù Xī'ān Fàndiàn.","arabic":"We are taking a taxi to Xi'an Restaurant.","segments":["我们","坐","出租车","去","西安饭店","。"],"targetBlank":"西安饭店","blankDistractors":["坐","出租车","手机"]},{"id":"6-s15","hanzi":"他正在打电话呢。","pinyin":"Tā zhèngzài dǎ diànhuà ne.","arabic":"He is making a phone call right now.","segments":["他","正在","打电话","呢","。"],"targetBlank":"正在","blankDistractors":["坐","出租车","西安饭店"]},{"id":"6-s16","hanzi":"我喜欢我的新手机。","pinyin":"Wǒ xǐhuan wǒ de xīn shǒujī.","arabic":"I like my new mobile phone.","segments":["我","喜欢","我","的","新","手机","。"],"targetBlank":"手机","blankDistractors":["明天","哪儿","超市"]},{"id":"6-s17","hanzi":"你明天去公司吗？","pinyin":"Nǐ míngtiān qù gōngsī ma?","arabic":"Are you going to the company tomorrow?","segments":["你","明天","去","公司","吗","？"],"targetBlank":"明天","blankDistractors":["牛奶","晚饭","那边"]},{"id":"6-s18","hanzi":"我哥哥不想休息。","pinyin":"Wǒ gēge bù xiǎng xiūxi.","arabic":"My older brother does not want to rest.","segments":["我","哥哥","不","想","休息","。"],"targetBlank":"想","blankDistractors":["电话","明天","哪儿"]}]},{"id":7,"chineseNumeral":"七","titleAr":"Chapter 7","subtitleAr":"I Get Off Work at 6:30 PM (我晚上六点半下班)","vocab":[{"id":"7-1","hanzi":"现在","pinyin":"xiànzài","arabic":"now"},{"id":"7-2","hanzi":"点","pinyin":"diǎn","arabic":"o'clock"},{"id":"7-3","hanzi":"早上","pinyin":"zǎoshang","arabic":"early morning"},{"id":"7-4","hanzi":"上午","pinyin":"shàngwǔ","arabic":"morning (before noon)"},{"id":"7-5","hanzi":"分","pinyin":"fēn","arabic":"minute (on the clock)"},{"id":"7-6","hanzi":"课","pinyin":"kè","arabic":"class / lesson"},{"id":"7-7","hanzi":"下午","pinyin":"xiàwǔ","arabic":"afternoon"},{"id":"7-8","hanzi":"见","pinyin":"jiàn","arabic":"to meet / to see"},{"id":"7-9","hanzi":"吧","pinyin":"ba","arabic":"suggestion / softening particle"},{"id":"7-10","hanzi":"电影院","pinyin":"diànyǐngyuàn","arabic":"movie theater / cinema"},{"id":"7-11","hanzi":"看","pinyin":"kàn","arabic":"to watch / to read / to look"},{"id":"7-12","hanzi":"电影","pinyin":"diànyǐng","arabic":"movie / film"},{"id":"7-13","hanzi":"事","pinyin":"shì","arabic":"matter / business / affair"},{"id":"7-14","hanzi":"上课","pinyin":"shàngkè","arabic":"to attend class / to start class"},{"id":"7-15","hanzi":"呢","pinyin":"ne","arabic":"ongoing-state / emphasis particle"},{"id":"7-16","hanzi":"半","pinyin":"bàn","arabic":"half"},{"id":"7-17","hanzi":"下课","pinyin":"xiàkè","arabic":"to finish class"},{"id":"7-18","hanzi":"在","pinyin":"zài","arabic":"at / in / to be at"},{"id":"7-19","hanzi":"家","pinyin":"jiā","arabic":"home / house"},{"id":"7-20","hanzi":"里","pinyin":"li","arabic":"inside"},{"id":"7-21","hanzi":"晚上","pinyin":"wǎnshang","arabic":"evening / night"},{"id":"7-22","hanzi":"医院","pinyin":"yīyuàn","arabic":"hospital"},{"id":"7-23","hanzi":"上班","pinyin":"shàngbān","arabic":"to go to work / to start work"},{"id":"7-24","hanzi":"下班","pinyin":"xiàbān","arabic":"to get off work"},{"id":"7-25","hanzi":"店","pinyin":"diàn","arabic":"shop / store"},{"id":"7-26","hanzi":"菜","pinyin":"cài","arabic":"vegetables / groceries / dish"},{"id":"7-27","hanzi":"分钟","pinyin":"fēnzhōng","arabic":"minute (duration)"},{"id":"7-28","hanzi":"后","pinyin":"hòu","arabic":"after / later"}],"sentences":[{"id":"7-s1","hanzi":"现在几点？","pinyin":"Xiànzài jǐ diǎn?","arabic":"What time is it now?","segments":["现在","几点","？"],"targetBlank":"现在","blankDistractors":["早上","上午","下午"]},{"id":"7-s2","hanzi":"早上八点四十。","pinyin":"Zǎoshang bā diǎn sìshí.","arabic":"It is 8:40 in the morning.","segments":["早上","八点","四十","。"],"targetBlank":"早上","blankDistractors":["电影","上课","下课"]},{"id":"7-s3","hanzi":"我上午十点十分有课。","pinyin":"Wǒ shàngwǔ shí diǎn shí fēn yǒu kè.","arabic":"I have a class at 10:10 in the morning.","segments":["我","上午","十点","十","分","有","课","。"],"targetBlank":"上午","blankDistractors":["晚上","医院","上班"]},{"id":"7-s4","hanzi":"好的，我们下午两点见吧。","pinyin":"Hǎo de, wǒmen xiàwǔ liǎng diǎn jiàn ba.","arabic":"Okay, let's meet at 2:00 PM.","segments":["好的","，","我们","下午","两点","见","吧","。"],"targetBlank":"下午","blankDistractors":["下班","分钟","分"]},{"id":"7-s5","hanzi":"下午我想去电影院看电影，你去吗？","pinyin":"Xiàwǔ wǒ xiǎng qù diànyǐngyuàn kàn diànyǐng, nǐ qù ma?","arabic":"I want to go to the cinema to watch a movie this afternoon; are you going?","segments":["下午","我","想","去","电影院","看","电影","，","你","去","吗","？"],"targetBlank":"电影院","blankDistractors":["下课","在","家"]},{"id":"7-s6","hanzi":"我不想去，下午还有事。","pinyin":"Wǒ bù xiǎng qù, xiàwǔ hái yǒu shì.","arabic":"I do not want to go; I still have things to do this afternoon.","segments":["我","不","想","去","，","下午","还","有","事","。"],"targetBlank":"下午","blankDistractors":["吧","电影院","看"]},{"id":"7-s7","hanzi":"好的。明天呢？","pinyin":"Hǎo de. Míngtiān ne?","arabic":"Okay. What about tomorrow?","segments":["好的","。","明天","呢","？"],"targetBlank":"呢","blankDistractors":["电影院","电影","上课"]},{"id":"7-s8","hanzi":"我明天下午两点还上课呢，四点半下课。","pinyin":"Wǒ míngtiān xiàwǔ liǎng diǎn hái shàngkè ne, sì diǎn bàn xiàkè.","arabic":"I will still be in class at 2:00 PM tomorrow; class ends at 4:30.","segments":["我","明天","下午","两点","还","上课","呢","，","四点半","下课","。"],"targetBlank":"上课","blankDistractors":["现在","点","早上"]},{"id":"7-s9","hanzi":"喂，你在哪儿呢？","pinyin":"Wèi, nǐ zài nǎr ne?","arabic":"Hello, where are you right now?","segments":["喂","，","你","在","哪儿","呢","？"],"targetBlank":"在","blankDistractors":["下班","分钟","现在"]},{"id":"7-s10","hanzi":"我在家里呢。","pinyin":"Wǒ zài jiā li ne.","arabic":"I am at home.","segments":["我","在","家里","呢","。"],"targetBlank":"呢","blankDistractors":["上午","分","课"]},{"id":"7-s11","hanzi":"我晚上六点半下班。","pinyin":"Wǒ wǎnshang liù diǎn bàn xiàbān.","arabic":"I get off work at 6:30 in the evening.","segments":["我","晚上","六点半","下班","。"],"targetBlank":"晚上","blankDistractors":["下午","见","吧"]},{"id":"7-s12","hanzi":"我八点去医院上班。","pinyin":"Wǒ bā diǎn qù yīyuàn shàngbān.","arabic":"I go to work at the hospital at eight o'clock.","segments":["我","八点","去","医院","上班","。"],"targetBlank":"上班","blankDistractors":["吧","电影院","看"]},{"id":"7-s13","hanzi":"好的，你去店里买些菜吧。","pinyin":"Hǎo de, nǐ qù diàn li mǎi xiē cài ba.","arabic":"Okay, go to the shop and buy some vegetables.","segments":["好的","，","你","去","店里","买","些","菜","吧","。"],"targetBlank":"菜","blankDistractors":["事","上课","呢"]},{"id":"7-s14","hanzi":"好，我十分钟后去。","pinyin":"Hǎo, wǒ shí fēnzhōng hòu qù.","arabic":"Okay, I will go in ten minutes.","segments":["好","，","我","十分钟","后","去","。"],"targetBlank":"后","blankDistractors":["呢","半","下课"]},{"id":"7-s15","hanzi":"我们下午三点在家家超市见。","pinyin":"Wǒmen xiàwǔ sān diǎn zài Jiājiā Chāoshì jiàn.","arabic":"We will meet at Jiajia Supermarket at 3:00 PM.","segments":["我们","下午","三点","在","家家超市","见","。"],"targetBlank":"下午","blankDistractors":["晚上","医院","上班"]},{"id":"7-s16","hanzi":"晚上大家都在家里看电视。","pinyin":"Wǎnshang dàjiā dōu zài jiā li kàn diànshì.","arabic":"In the evening everyone watches TV at home.","segments":["晚上","大家","都","在","家里","看","电视","。"],"targetBlank":"晚上","blankDistractors":["下班","店","菜"]},{"id":"7-s17","hanzi":"我爸爸在医院工作。","pinyin":"Wǒ bàba zài yīyuàn gōngzuò.","arabic":"My dad works at the hospital.","segments":["我","爸爸","在","医院","工作","。"],"targetBlank":"医院","blankDistractors":["下班","店","菜"]},{"id":"7-s18","hanzi":"李文晚上还有事呢。","pinyin":"Lǐ Wén wǎnshang hái yǒu shì ne.","arabic":"Li Wen still has things to do this evening.","segments":["李文","晚上","还","有","事","呢","。"],"targetBlank":"晚上","blankDistractors":["后","现在","早上"]}]},{"id":8,"chineseNumeral":"八","titleAr":"Chapter 8","subtitleAr":"My Dad Also Works at the Hospital (我爸爸也在医院工作)","vocab":[{"id":"8-1","hanzi":"房间","pinyin":"fángjiān","arabic":"room"},{"id":"8-2","hanzi":"外","pinyin":"wài","arabic":"outside"},{"id":"8-3","hanzi":"只","pinyin":"zhī","arabic":"measure word for certain animals"},{"id":"8-4","hanzi":"小","pinyin":"xiǎo","arabic":"small / little"},{"id":"8-5","hanzi":"猫","pinyin":"māo","arabic":"cat"},{"id":"8-6","hanzi":"没","pinyin":"méi","arabic":"not / did not (past or possession negation)"},{"id":"8-7","hanzi":"看见","pinyin":"kànjiàn","arabic":"to see / to catch sight of"},{"id":"8-8","hanzi":"桌子","pinyin":"zhuōzi","arabic":"table / desk"},{"id":"8-9","hanzi":"下","pinyin":"xià","arabic":"under / below"},{"id":"8-10","hanzi":"漂亮","pinyin":"piàoliang","arabic":"pretty / beautiful"},{"id":"8-11","hanzi":"在","pinyin":"zài","arabic":"in / at (location preposition)"},{"id":"8-12","hanzi":"学校","pinyin":"xuéxiào","arabic":"school"},{"id":"8-13","hanzi":"书店","pinyin":"shūdiàn","arabic":"bookstore"},{"id":"8-14","hanzi":"前","pinyin":"qián","arabic":"in front / before"},{"id":"8-15","hanzi":"能","pinyin":"néng","arabic":"can / to be able to"},{"id":"8-16","hanzi":"到","pinyin":"dào","arabic":"to arrive / to reach"},{"id":"8-17","hanzi":"午饭","pinyin":"wǔfàn","arabic":"lunch"},{"id":"8-18","hanzi":"饭","pinyin":"fàn","arabic":"meal / food"},{"id":"8-19","hanzi":"大","pinyin":"dà","arabic":"big / large"},{"id":"8-20","hanzi":"病人","pinyin":"bìngrén","arabic":"patient"},{"id":"8-21","hanzi":"多","pinyin":"duō","arabic":"many / much"},{"id":"8-22","hanzi":"医生","pinyin":"yīshēng","arabic":"doctor"},{"id":"8-23","hanzi":"工作","pinyin":"gōngzuò","arabic":"to work / work"},{"id":"8-24","hanzi":"胡医生","pinyin":"Hú yīshēng","arabic":"Doctor Hu"}],"sentences":[{"id":"8-s1","hanzi":"房间外有一只小猫。","pinyin":"Fángjiān wài yǒu yì zhī xiǎo māo.","arabic":"There is a little cat outside the room.","segments":["房间","外","有","一只","小猫","。"],"targetBlank":"房间","blankDistractors":["看见","桌子","漂亮"]},{"id":"8-s2","hanzi":"我没看见，它在哪儿呢？","pinyin":"Wǒ méi kànjiàn, tā zài nǎr ne?","arabic":"I did not see it; where is it?","segments":["我","没","看见","，","它","在","哪儿","呢","？"],"targetBlank":"看见","blankDistractors":["学校","书店","午饭"]},{"id":"8-s3","hanzi":"它在桌子下呢。","pinyin":"Tā zài zhuōzi xià ne.","arabic":"It is under the table.","segments":["它","在","桌子","下","呢","。"],"targetBlank":"桌子","blankDistractors":["病人","医生","工作"]},{"id":"8-s4","hanzi":"这只小猫真漂亮！","pinyin":"Zhè zhī xiǎo māo zhēn piàoliang!","arabic":"This little cat is really pretty!","segments":["这","只","小猫","真","漂亮","！"],"targetBlank":"漂亮","blankDistractors":["外","没","下"]},{"id":"8-s5","hanzi":"我们在哪儿见呢？","pinyin":"Wǒmen zài nǎr jiàn ne?","arabic":"Where shall we meet?","segments":["我们","在","哪儿","见","呢","？"],"targetBlank":"在","blankDistractors":["房间","看见","桌子"]},{"id":"8-s6","hanzi":"在学校书店前见吧。","pinyin":"Zài xuéxiào shūdiàn qián jiàn ba.","arabic":"Let's meet in front of the school bookstore.","segments":["在","学校","书店","前","见","吧","。"],"targetBlank":"书店","blankDistractors":["到","饭","大"]},{"id":"8-s7","hanzi":"好的。下午两点你能到吗？","pinyin":"Hǎo de. Xiàwǔ liǎng diǎn nǐ néng dào ma?","arabic":"Okay. Can you arrive at 2:00 PM?","segments":["好的","。","下午","两点","你","能","到","吗","？"],"targetBlank":"能","blankDistractors":["医生","工作","胡医生"]},{"id":"8-s8","hanzi":"我能到。我在学校吃午饭。","pinyin":"Wǒ néng dào. Wǒ zài xuéxiào chī wǔfàn.","arabic":"I can make it. I am having lunch at school.","segments":["我","能","到","。","我","在","学校","吃","午饭","。"],"targetBlank":"午饭","blankDistractors":["小","猫","没"]},{"id":"8-s9","hanzi":"小胡，还没吃饭呢？","pinyin":"Xiǎo Hú, hái méi chī fàn ne?","arabic":"Xiao Hu, you still have not eaten yet?","segments":["小胡","，","还","没","吃饭","呢","？"],"targetBlank":"没","blankDistractors":["小","猫","看见"]},{"id":"8-s10","hanzi":"大医院病人多，医生非常忙。","pinyin":"Dà yīyuàn bìngrén duō, yīshēng fēicháng máng.","arabic":"A big hospital has many patients, and the doctors are extremely busy.","segments":["大","医院","病人","多","，","医生","非常","忙","。"],"targetBlank":"医生","blankDistractors":["桌子","下","漂亮"]},{"id":"8-s11","hanzi":"是的。我爸爸也在医院工作，他也非常忙。","pinyin":"Shì de. Wǒ bàba yě zài yīyuàn gōngzuò, tā yě fēicháng máng.","arabic":"Yes. My dad also works at the hospital, and he is extremely busy too.","segments":["是的","。","我","爸爸","也","在","医院","工作","，","他","也","非常","忙","。"],"targetBlank":"工作","blankDistractors":["下","漂亮","在"]},{"id":"8-s12","hanzi":"你家有两个医生？","pinyin":"Nǐ jiā yǒu liǎng gè yīshēng?","arabic":"Does your family have two doctors?","segments":["你","家","有","两个","医生","？"],"targetBlank":"医生","blankDistractors":["在","学校","书店"]},{"id":"8-s13","hanzi":"小雪的手机在桌子上呢。","pinyin":"Xiǎoxuě de shǒujī zài zhuōzi shàng ne.","arabic":"Xiaoxue's mobile phone is on the table.","segments":["小雪","的","手机","在","桌子","上","呢","。"],"targetBlank":"桌子","blankDistractors":["午饭","饭","大"]},{"id":"8-s14","hanzi":"我在商店买衣服呢。","pinyin":"Wǒ zài shāngdiàn mǎi yīfu ne.","arabic":"I am buying clothes at the store right now.","segments":["我","在","商店","买","衣服","呢","。"],"targetBlank":"在","blankDistractors":["饭","大","病人"]},{"id":"8-s15","hanzi":"我不能去学校吃午饭。","pinyin":"Wǒ bù néng qù xuéxiào chī wǔfàn.","arabic":"I cannot go to school to eat lunch.","segments":["我","不","能","去","学校","吃","午饭","。"],"targetBlank":"学校","blankDistractors":["胡医生","房间","看见"]},{"id":"8-s16","hanzi":"我要去书店买书。","pinyin":"Wǒ yào qù shūdiàn mǎi shū.","arabic":"I am going to the bookstore to buy books.","segments":["我","要","去","书店","买","书","。"],"targetBlank":"书店","blankDistractors":["胡医生","房间","看见"]},{"id":"8-s17","hanzi":"医院里有很多病人。","pinyin":"Yīyuàn li yǒu hěn duō bìngrén.","arabic":"There are many patients in the hospital.","segments":["医院","里","有","很","多","病人","。"],"targetBlank":"病人","blankDistractors":["漂亮","学校","书店"]},{"id":"8-s18","hanzi":"老师在学校工作。","pinyin":"Lǎoshī zài xuéxiào gōngzuò.","arabic":"The teacher works at the school.","segments":["老师","在","学校","工作","。"],"targetBlank":"工作","blankDistractors":["医生","外","只"]}]},{"id":9,"chineseNumeral":"九","titleAr":"Chapter 9","subtitleAr":"I Study at School Tomorrow Morning (我明天上午在学校学习)","vocab":[{"id":"9-1","hanzi":"前边","pinyin":"qiánbian","arabic":"in front / front side"},{"id":"9-2","hanzi":"边","pinyin":"biān","arabic":"side / edge"},{"id":"9-3","hanzi":"家","pinyin":"jiā","arabic":"measure word for businesses & families"},{"id":"9-4","hanzi":"那个","pinyin":"nàge","arabic":"that (one)"},{"id":"9-5","hanzi":"外边","pinyin":"wàibian","arabic":"outside"},{"id":"9-6","hanzi":"椅子","pinyin":"yǐzi","arabic":"chair"},{"id":"9-7","hanzi":"上","pinyin":"shàng","arabic":"on / above / top"},{"id":"9-8","hanzi":"本","pinyin":"běn","arabic":"measure word for books"},{"id":"9-9","hanzi":"书","pinyin":"shū","arabic":"book"},{"id":"9-10","hanzi":"那","pinyin":"nà","arabic":"that"},{"id":"9-11","hanzi":"第","pinyin":"dì","arabic":"ordinal number prefix (1st, 2nd...)"},{"id":"9-12","hanzi":"学习","pinyin":"xuéxí","arabic":"to study / to learn"},{"id":"9-13","hanzi":"做","pinyin":"zuò","arabic":"to do"},{"id":"9-14","hanzi":"白天","pinyin":"báitiān","arabic":"daytime / during the day"},{"id":"9-15","hanzi":"读书","pinyin":"dúshū","arabic":"to read books / to study"},{"id":"9-16","hanzi":"和","pinyin":"hé","arabic":"with"},{"id":"9-17","hanzi":"朋友","pinyin":"péngyou","arabic":"friend"},{"id":"9-18","hanzi":"唱","pinyin":"chàng","arabic":"to sing"},{"id":"9-19","hanzi":"歌","pinyin":"gē","arabic":"song"},{"id":"9-20","hanzi":"好听","pinyin":"hǎotīng","arabic":"pleasant to listen to / sounds good"},{"id":"9-21","hanzi":"电视","pinyin":"diànshì","arabic":"television / TV"},{"id":"9-22","hanzi":"狗","pinyin":"gǒu","arabic":"dog"},{"id":"9-23","hanzi":"玩","pinyin":"wán","arabic":"to play / to have fun"}],"sentences":[{"id":"9-s1","hanzi":"学校前边有一家电影院。","pinyin":"Xuéxiào qiánbian yǒu yì jiā diànyǐngyuàn.","arabic":"There is a cinema in front of the school.","segments":["学校","前边","有","一家","电影院","。"],"targetBlank":"前边","blankDistractors":["那个","外边","椅子"]},{"id":"9-s2","hanzi":"对。我们晚上去那个电影院看电影吧。","pinyin":"Duì. Wǒmen wǎnshang qù nàge diànyǐngyuàn kàn diànyǐng ba.","arabic":"Right. Let's go to that cinema tonight to watch a movie.","segments":["对","。","我们","晚上","去","那个","电影院","看","电影","吧","。"],"targetBlank":"那个","blankDistractors":["学习","白天","读书"]},{"id":"9-s3","hanzi":"好！我们七点在电影院外边见，好吗？","pinyin":"Hǎo! Wǒmen qī diǎn zài diànyǐngyuàn wàibian jiàn, hǎo ma?","arabic":"Great! Let's meet outside the cinema at seven o'clock, okay?","segments":["好","！","我们","七点","在","电影院","外边","见","，","好","吗","？"],"targetBlank":"外边","blankDistractors":["朋友","好听","电视"]},{"id":"9-s4","hanzi":"好的，晚上七点见！","pinyin":"Hǎo de, wǎnshang qī diǎn jiàn!","arabic":"Okay, see you at 7:00 PM!","segments":["好的","，","晚上","七点","见","！"],"targetBlank":"好的","blankDistractors":["电视","边","家"]},{"id":"9-s5","hanzi":"椅子上有一本中文书，那是谁的书？","pinyin":"Yǐzi shang yǒu yì běn Zhōngwén shū, nà shì shéi de shū?","arabic":"There is a Chinese book on the chair; whose book is that?","segments":["椅子","上","有","一本","中文书","，","那","是","谁","的","书","？"],"targetBlank":"椅子","blankDistractors":["做","和","唱"]},{"id":"9-s6","hanzi":"是我的书，谢谢。这是我的第二本中文书。","pinyin":"Shì wǒ de shū, xièxie. Zhè shì wǒ de dì-èr běn Zhōngwén shū.","arabic":"It is my book, thank you. This is my second Chinese book.","segments":["是","我","的","书","，","谢谢","。","这","是","我","的","第二本","中文书","。"],"targetBlank":"书","blankDistractors":["白天","读书","朋友"]},{"id":"9-s7","hanzi":"你明天上午在哪儿？","pinyin":"Nǐ míngtiān shàngwǔ zài nǎr?","arabic":"Where will you be tomorrow morning?","segments":["你","明天","上午","在","哪儿","？"],"targetBlank":"明天","blankDistractors":["唱","歌","狗"]},{"id":"9-s8","hanzi":"我明天上午在学校学习。","pinyin":"Wǒ míngtiān shàngwǔ zài xuéxiào xuéxí.","arabic":"I will study at school tomorrow morning.","segments":["我","明天","上午","在","学校","学习","。"],"targetBlank":"学习","blankDistractors":["前边","边","家"]},{"id":"9-s9","hanzi":"明天星期六，你做什么？","pinyin":"Míngtiān Xīngqīliù, nǐ zuò shénme?","arabic":"Tomorrow is Saturday; what are you doing?","segments":["明天","星期六","，","你","做","什么","？"],"targetBlank":"做","blankDistractors":["家","那个","外边"]},{"id":"9-s10","hanzi":"我白天在家里读书，晚上和朋友们去外边唱歌。","pinyin":"Wǒ báitiān zài jiā li dúshū, wǎnshang hé péngyoumen qù wàibian chàng gē.","arabic":"I read books at home during the day, and go out singing with friends in the evening.","segments":["我","白天","在","家里","读书","，","晚上","和","朋友们","去","外边","唱歌","。"],"targetBlank":"白天","blankDistractors":["朋友","唱","歌"]},{"id":"9-s11","hanzi":"你唱歌很好听。","pinyin":"Nǐ chàng gē hěn hǎotīng.","arabic":"Your singing sounds very good.","segments":["你","唱歌","很","好听","。"],"targetBlank":"好听","blankDistractors":["第","学习","做"]},{"id":"9-s12","hanzi":"我在家里做饭、看电视，和孩子们、小狗玩。","pinyin":"Wǒ zài jiā li zuò fàn, kàn diànshì, hé háizimen, xiǎo gǒu wán.","arabic":"I cook, watch TV, and play with the children and the little dog at home.","segments":["我","在","家里","做饭","、","看","电视","，","和","孩子们","、","小狗","玩","。"],"targetBlank":"电视","blankDistractors":["朋友","唱","歌"]},{"id":"9-s13","hanzi":"我也有一只小狗。","pinyin":"Wǒ yě yǒu yì zhī xiǎo gǒu.","arabic":"I also have a little dog.","segments":["我","也","有","一只","小狗","。"],"targetBlank":"一只","blankDistractors":["读书","和","朋友"]},{"id":"9-s14","hanzi":"超市前边是一家书店。","pinyin":"Chāoshì qiánbian shì yì jiā shūdiàn.","arabic":"In front of the supermarket is a bookstore.","segments":["超市","前边","是","一家","书店","。"],"targetBlank":"前边","blankDistractors":["狗","玩","那个"]},{"id":"9-s15","hanzi":"桌子上没有小猫。","pinyin":"Zhuōzi shang méiyǒu xiǎo māo.","arabic":"There is no little cat on the table.","segments":["桌子","上","没有","小猫","。"],"targetBlank":"上","blankDistractors":["狗","玩","边"]},{"id":"9-s16","hanzi":"安妮下午在家里学中文。","pinyin":"Ānnī xiàwǔ zài jiā li xué Zhōngwén.","arabic":"Annie studies Chinese at home in the afternoon.","segments":["安妮","下午","在","家里","学","中文","。"],"targetBlank":"安妮","blankDistractors":["前边","那个","外边"]},{"id":"9-s17","hanzi":"陈天中明天中午在学校吃午饭。","pinyin":"Chén Tiānzhōng míngtiān zhōngwǔ zài xuéxiào chī wǔfàn.","arabic":"Chen Tianzhong will eat lunch at school tomorrow at noon.","segments":["陈天中","明天","中午","在","学校","吃","午饭","。"],"targetBlank":"陈天中","blankDistractors":["家","那个","外边"]},{"id":"9-s18","hanzi":"我喜欢和我家的小狗玩。","pinyin":"Wǒ xǐhuan hé wǒ jiā de xiǎo gǒu wán.","arabic":"I like playing with my family's little dog.","segments":["我","喜欢","和","我","家","的","小狗","玩","。"],"targetBlank":"玩","blankDistractors":["那个","外边","椅子"]}]},{"id":10,"chineseNumeral":"十","titleAr":"Chapter 10","subtitleAr":"The Apples Here Are Really Cheap! (这儿的苹果真便宜！)","vocab":[{"id":"10-1","hanzi":"杯子","pinyin":"bēizi","arabic":"cup / glass"},{"id":"10-2","hanzi":"售货员","pinyin":"shòuhuòyuán","arabic":"salesperson / shop assistant"},{"id":"10-3","hanzi":"这边","pinyin":"zhèbiān","arabic":"this side / over here"},{"id":"10-4","hanzi":"钱","pinyin":"qián","arabic":"money"},{"id":"10-5","hanzi":"这些","pinyin":"zhèxiē","arabic":"these"},{"id":"10-6","hanzi":"块","pinyin":"kuài","arabic":"yuan (spoken Chinese currency unit)"},{"id":"10-7","hanzi":"那些","pinyin":"nàxiē","arabic":"those"},{"id":"10-8","hanzi":"这儿","pinyin":"zhèr","arabic":"here"},{"id":"10-9","hanzi":"水果","pinyin":"shuǐguǒ","arabic":"fruit"},{"id":"10-10","hanzi":"少","pinyin":"shǎo","arabic":"few / little"},{"id":"10-11","hanzi":"斤","pinyin":"jīn","arabic":"jin (Chinese weight unit, 500 grams)"},{"id":"10-12","hanzi":"苹果","pinyin":"píngguǒ","arabic":"apple"},{"id":"10-13","hanzi":"便宜","pinyin":"piányi","arabic":"cheap / inexpensive"},{"id":"10-14","hanzi":"商店","pinyin":"shāngdiàn","arabic":"shop / store"},{"id":"10-15","hanzi":"衣服","pinyin":"yīfu","arabic":"clothes / clothing"},{"id":"10-16","hanzi":"件","pinyin":"jiàn","arabic":"piece (measure word for clothes & matters)"},{"id":"10-17","hanzi":"元","pinyin":"yuán","arabic":"yuan (formal Chinese currency unit)"},{"id":"10-18","hanzi":"怎么样","pinyin":"zěnmeyàng","arabic":"how is it / what do you think"},{"id":"10-19","hanzi":"贵","pinyin":"guì","arabic":"expensive"},{"id":"10-20","hanzi":"穿","pinyin":"chuān","arabic":"to wear / to put on"},{"id":"10-21","hanzi":"女","pinyin":"nǚ","arabic":"female / women / girls"},{"id":"10-22","hanzi":"男","pinyin":"nán","arabic":"male / men / boys"},{"id":"10-23","hanzi":"那儿","pinyin":"nàr","arabic":"there"}],"sentences":[{"id":"10-s1","hanzi":"请问，有杯子吗？","pinyin":"Qǐngwèn, yǒu bēizi ma?","arabic":"Excuse me, do you have cups?","segments":["请问","，","有","杯子","吗","？"],"targetBlank":"杯子","blankDistractors":["这边","这些","那些"]},{"id":"10-s2","hanzi":"有，杯子在这边。","pinyin":"Yǒu, bēizi zài zhèbiān.","arabic":"Yes, the cups are over here.","segments":["有","，","杯子","在","这边","。"],"targetBlank":"这边","blankDistractors":["水果","苹果","便宜"]},{"id":"10-s3","hanzi":"多少钱一个？","pinyin":"Duōshao qián yí gè?","arabic":"How much is one?","segments":["多少","钱","一个","？"],"targetBlank":"钱","blankDistractors":["女","男","杯子"]},{"id":"10-s4","hanzi":"这些五块钱一个，那些十块钱一个。","pinyin":"Zhèxiē wǔ kuài qián yí gè, nàxiē shí kuài qián yí gè.","arabic":"These are five yuan each, and those are ten yuan each.","segments":["这些","五块","钱","一个","，","那些","十块","钱","一个","。"],"targetBlank":"那些","blankDistractors":["售货员","少","斤"]},{"id":"10-s5","hanzi":"我买这个吧。","pinyin":"Wǒ mǎi zhège ba.","arabic":"I will buy this one.","segments":["我","买","这个","吧","。"],"targetBlank":"这个","blankDistractors":["钱","块","少"]},{"id":"10-s6","hanzi":"这儿的水果真不少！","pinyin":"Zhèr de shuǐguǒ zhēn bù shǎo!","arabic":"There is really quite a lot of fruit here!","segments":["这儿","的","水果","真","不","少","！"],"targetBlank":"水果","blankDistractors":["怎么样","贵","穿"]},{"id":"10-s7","hanzi":"我想买两斤苹果。","pinyin":"Wǒ xiǎng mǎi liǎng jīn píngguǒ.","arabic":"I want to buy two jin (1 kg) of apples.","segments":["我","想","买","两斤","苹果","。"],"targetBlank":"苹果","blankDistractors":["穿","女","男"]},{"id":"10-s8","hanzi":"苹果三块五一斤。","pinyin":"Píngguǒ sān kuài wǔ yì jīn.","arabic":"Apples are 3.5 yuan per jin.","segments":["苹果","三块五","一斤","。"],"targetBlank":"苹果","blankDistractors":["售货员","这边","钱"]},{"id":"10-s9","hanzi":"好的，这儿的苹果真便宜！","pinyin":"Hǎo de, zhèr de píngguǒ zhēn piányi!","arabic":"Great, the apples here are really cheap!","segments":["好的","，","这儿","的","苹果","真","便宜","！"],"targetBlank":"便宜","blankDistractors":["这些","块","那些"]},{"id":"10-s10","hanzi":"这家商店衣服真多！这件一百元，怎么样？","pinyin":"Zhè jiā shāngdiàn yīfu zhēn duō! Zhè jiàn yìbǎi yuán, zěnmeyàng?","arabic":"This store has so many clothes! This piece is 100 yuan; what do you think?","segments":["这","家","商店","衣服","真","多","！","这","件","一百","元","，","怎么样","？"],"targetBlank":"商店","blankDistractors":["少","斤","苹果"]},{"id":"10-s11","hanzi":"好看，也不贵。","pinyin":"Hǎokàn, yě bú guì.","arabic":"It looks nice, and it is not expensive either.","segments":["好看","，","也","不","贵","。"],"targetBlank":"贵","blankDistractors":["水果","少","斤"]},{"id":"10-s12","hanzi":"小雪能穿，买一件吧。","pinyin":"Xiǎoxuě néng chuān, mǎi yí jiàn ba.","arabic":"Xiaoxue can wear it; let's buy one.","segments":["小雪","能","穿","，","买","一件","吧","。"],"targetBlank":"穿","blankDistractors":["便宜","商店","衣服"]},{"id":"10-s13","hanzi":"不能。这些是女孩子穿的衣服，男孩子的衣服在那儿。","pinyin":"Bù néng. Zhèxiē shì nǚ háizi chuān de yīfu, nán háizi de yīfu zài nàr.","arabic":"He can't. These are clothes for girls; the boys' clothes are over there.","segments":["不","能","。","这些","是","女孩子","穿","的","衣服","，","男孩子","的","衣服","在","那儿","。"],"targetBlank":"这些","blankDistractors":["女","男","那儿"]},{"id":"10-s14","hanzi":"这个杯子太小了。","pinyin":"Zhège bēizi tài xiǎo le.","arabic":"This cup is too small.","segments":["这个","杯子","太","小","了","。"],"targetBlank":"杯子","blankDistractors":["贵","穿","女"]},{"id":"10-s15","hanzi":"这件衣服不贵，很便宜。","pinyin":"Zhè jiàn yīfu bú guì, hěn piányi.","arabic":"This piece of clothing is not expensive; it is very cheap.","segments":["这","件","衣服","不","贵","，","很","便宜","。"],"targetBlank":"衣服","blankDistractors":["这边","这些","那些"]},{"id":"10-s16","hanzi":"我们医院有很多男医生。","pinyin":"Wǒmen yīyuàn yǒu hěn duō nán yīshēng.","arabic":"There are many male doctors at our hospital.","segments":["我们","医院","有","很","多","男医生","。"],"targetBlank":"我们","blankDistractors":["杯子","这边","这些"]},{"id":"10-s17","hanzi":"这个菜不太好吃，我不喜欢。","pinyin":"Zhège cài bú tài hǎochī, wǒ bù xǐhuan.","arabic":"This dish is not very tasty; I do not like it.","segments":["这个","菜","不","太","好吃","，","我","不","喜欢","。"],"targetBlank":"这个","blankDistractors":["这些","那些","这儿"]},{"id":"10-s18","hanzi":"她今天穿的那件衣服很漂亮。","pinyin":"Tā jīntiān chuān de nà jiàn yīfu hěn piàoliang.","arabic":"That outfit she is wearing today is very pretty.","segments":["她","今天","穿","的","那","件","衣服","很","漂亮","。"],"targetBlank":"衣服","blankDistractors":["那儿","售货员","钱"]}]},{"id":11,"chineseNumeral":"十一","titleAr":"Chapter 11","subtitleAr":"I Am Studying at University (我读大学呢)","vocab":[{"id":"11-1","hanzi":"时候","pinyin":"shíhou","arabic":"time / when / moment"},{"id":"11-2","hanzi":"饭店","pinyin":"fàndiàn","arabic":"restaurant / hotel"},{"id":"11-3","hanzi":"知道","pinyin":"zhīdào","arabic":"to know (a fact)"},{"id":"11-4","hanzi":"正在","pinyin":"zhèngzài","arabic":"in the middle of / currently (ongoing)"},{"id":"11-5","hanzi":"找","pinyin":"zhǎo","arabic":"to look for / to find"},{"id":"11-6","hanzi":"开车","pinyin":"kāichē","arabic":"to drive a car"},{"id":"11-7","hanzi":"车","pinyin":"chē","arabic":"car / vehicle"},{"id":"11-8","hanzi":"在","pinyin":"zài","arabic":"currently doing (progressive adverb)"},{"id":"11-9","hanzi":"读","pinyin":"dú","arabic":"to attend (school) / to read"},{"id":"11-10","hanzi":"大学","pinyin":"dàxué","arabic":"university / college"},{"id":"11-11","hanzi":"大学生","pinyin":"dàxuéshēng","arabic":"university student"},{"id":"11-12","hanzi":"学","pinyin":"xué","arabic":"to study / to learn"},{"id":"11-13","hanzi":"医","pinyin":"yī","arabic":"medicine (field of study)"},{"id":"11-14","hanzi":"弟弟","pinyin":"dìdi","arabic":"younger brother"},{"id":"11-15","hanzi":"起床","pinyin":"qǐchuáng","arabic":"to get up / to get out of bed"},{"id":"11-16","hanzi":"睡觉","pinyin":"shuìjiào","arabic":"to sleep"},{"id":"11-17","hanzi":"睡","pinyin":"shuì","arabic":"to sleep (verb stem)"},{"id":"11-18","hanzi":"那里","pinyin":"nàlǐ","arabic":"there"},{"id":"11-19","hanzi":"哪里","pinyin":"nǎlǐ","arabic":"where"},{"id":"11-20","hanzi":"昨天","pinyin":"zuótiān","arabic":"yesterday"},{"id":"11-21","hanzi":"问","pinyin":"wèn","arabic":"to ask"},{"id":"11-22","hanzi":"对","pinyin":"duì","arabic":"to / toward (preposition)"},{"id":"11-23","hanzi":"说","pinyin":"shuō","arabic":"to speak / to say"},{"id":"11-24","hanzi":"要","pinyin":"yào","arabic":"to want / to be going to"},{"id":"11-25","hanzi":"小朋友","pinyin":"xiǎopéngyǒu","arabic":"child / little kid"}],"sentences":[{"id":"11-s1","hanzi":"喂，李文，你什么时候能到饭店？","pinyin":"Wèi, Lǐ Wén, nǐ shénme shíhou néng dào fàndiàn?","arabic":"Hello, Li Wen, when can you arrive at the restaurant?","segments":["喂","，","李文","，","你","什么","时候","能","到","饭店","？"],"targetBlank":"时候","blankDistractors":["知道","正在","开车"]},{"id":"11-s2","hanzi":"还不知道，正在找呢。它是不是在超市后边？","pinyin":"Hái bù zhīdào, zhèngzài zhǎo ne. Tā shì bu shì zài chāoshì hòubian?","arabic":"I don't know yet; I'm looking for it right now. Isn't it behind the supermarket?","segments":["还","不","知道","，","正在","找","呢","。","它","是不是","在","超市","后边","？"],"targetBlank":"正在","blankDistractors":["大学","弟弟","起床"]},{"id":"11-s3","hanzi":"是的。你开车没开车？","pinyin":"Shì de. Nǐ kāichē méi kāichē?","arabic":"Yes. Are you driving or not?","segments":["是的","。","你","开车","没","开车","？"],"targetBlank":"开车","blankDistractors":["起床","睡觉","那里"]},{"id":"11-s4","hanzi":"我没开车，坐车呢。","pinyin":"Wǒ méi kāichē, zuò chē ne.","arabic":"I am not driving; I am taking a ride.","segments":["我","没","开车","，","坐车","呢","。"],"targetBlank":"开车","blankDistractors":["哪里","昨天","找"]},{"id":"11-s5","hanzi":"你还在读大学吗？","pinyin":"Nǐ hái zài dú dàxué ma?","arabic":"Are you still attending university?","segments":["你","还","在","读","大学","吗","？"],"targetBlank":"大学","blankDistractors":["车","大学生","医"]},{"id":"11-s6","hanzi":"对，我读大学呢，还是大学生。","pinyin":"Duì, wǒ dú dàxué ne, hái shì dàxuéshēng.","arabic":"Yes, I am attending university; I am still a university student.","segments":["对","，","我","读","大学","呢","，","还","是","大学生","。"],"targetBlank":"大学生","blankDistractors":["哪里","昨天","问"]},{"id":"11-s7","hanzi":"你们学习忙不忙？","pinyin":"Nǐmen xuéxí máng bu máng?","arabic":"Are you all busy with your studies?","segments":["你们","学习","忙","不","忙","？"],"targetBlank":"你们","blankDistractors":["睡","问","对"]},{"id":"11-s8","hanzi":"非常忙，我学医，我们的课很多。","pinyin":"Fēicháng máng, wǒ xué yī, wǒmen de kè hěn duō.","arabic":"Extremely busy; I study medicine, and we have many classes.","segments":["非常","忙","，","我","学医","，","我们","的","课","很","多","。"],"targetBlank":"非常","blankDistractors":["要","小朋友","时候"]},{"id":"11-s9","hanzi":"弟弟起床没起床呢？","pinyin":"Dìdi qǐchuáng méi qǐchuáng ne?","arabic":"Has younger brother gotten up yet?","segments":["弟弟","起床","没","起床","呢","？"],"targetBlank":"起床","blankDistractors":["饭店","知道","正在"]},{"id":"11-s10","hanzi":"没起床呢，还在睡觉。","pinyin":"Méi qǐchuáng ne, hái zài shuìjiào.","arabic":"Not yet; he is still sleeping.","segments":["没","起床","呢","，","还","在","睡觉","。"],"targetBlank":"睡觉","blankDistractors":["车","在","读"]},{"id":"11-s11","hanzi":"他今天去不去那里？","pinyin":"Tā jīntiān qù bu qù nàlǐ?","arabic":"Is he going there today or not?","segments":["他","今天","去","不","去","那里","？"],"targetBlank":"那里","blankDistractors":["车","在","读"]},{"id":"11-s12","hanzi":"我昨天问他，他对我说，他不去，他今天要和小朋友玩。","pinyin":"Wǒ zuótiān wèn tā, tā duì wǒ shuō, tā bú qù, tā jīntiān yào hé xiǎopéngyǒu wán.","arabic":"I asked him yesterday, and he told me he is not going; he wants to play with the kids today.","segments":["我","昨天","问","他","，","他","对","我","说","，","他","不","去","，","他","今天","要","和","小朋友","玩","。"],"targetBlank":"小朋友","blankDistractors":["起床","睡觉","睡"]},{"id":"11-s13","hanzi":"你什么时候回家？","pinyin":"Nǐ shénme shíhou huí jiā?","arabic":"When are you going home?","segments":["你","什么","时候","回家","？"],"targetBlank":"时候","blankDistractors":["弟弟","起床","睡觉"]},{"id":"11-s14","hanzi":"我打电话的时候，她正在开车。","pinyin":"Wǒ dǎ diànhuà de shíhou, tā zhèngzài kāichē.","arabic":"When I called her, she was driving.","segments":["我","打电话","的","时候","，","她","正在","开车","。"],"targetBlank":"正在","blankDistractors":["问","对","说"]},{"id":"11-s15","hanzi":"爸爸在开车，不能打电话。","pinyin":"Bàba zài kāichē, bù néng dǎ diànhuà.","arabic":"Dad is driving and cannot make a phone call.","segments":["爸爸","在","开车","，","不","能","打电话","。"],"targetBlank":"开车","blankDistractors":["对","说","要"]},{"id":"11-s16","hanzi":"读大学的时候，他学医。","pinyin":"Dú dàxué de shíhou, tā xué yī.","arabic":"When he was in university, he studied medicine.","segments":["读","大学","的","时候","，","他","学医","。"],"targetBlank":"时候","blankDistractors":["知道","正在","开车"]},{"id":"11-s17","hanzi":"学生们正在上课呢。","pinyin":"Xuéshengmen zhèngzài shàngkè ne.","arabic":"The students are in class right now.","segments":["学生们","正在","上课","呢","。"],"targetBlank":"正在","blankDistractors":["知道","开车","大学"]},{"id":"11-s18","hanzi":"妈妈要去超市。","pinyin":"Māma yào qù chāoshì.","arabic":"Mom is going to the supermarket.","segments":["妈妈","要","去","超市","。"],"targetBlank":"要","blankDistractors":["读","学","医"]}]},{"id":12,"chineseNumeral":"十二","titleAr":"Chapter 12","subtitleAr":"It Snowed Yesterday (昨天下雪了)","vocab":[{"id":"12-1","hanzi":"天气","pinyin":"tiānqì","arabic":"weather"},{"id":"12-2","hanzi":"这里","pinyin":"zhèlǐ","arabic":"here"},{"id":"12-3","hanzi":"天","pinyin":"tiān","arabic":"weather / sky / day"},{"id":"12-4","hanzi":"下雨","pinyin":"xià yǔ","arabic":"to rain"},{"id":"12-5","hanzi":"了","pinyin":"le","arabic":"change-of-state / completion particle"},{"id":"12-6","hanzi":"雨","pinyin":"yǔ","arabic":"rain"},{"id":"12-7","hanzi":"有点儿","pinyin":"yǒudiǎnr","arabic":"a little / somewhat (before adjectives)"},{"id":"12-8","hanzi":"觉得","pinyin":"juéde","arabic":"to feel / to think"},{"id":"12-9","hanzi":"冷","pinyin":"lěng","arabic":"cold"},{"id":"12-10","hanzi":"下","pinyin":"xià","arabic":"to fall (of rain or snow)"},{"id":"12-11","hanzi":"雪","pinyin":"xuě","arabic":"snow"},{"id":"12-12","hanzi":"来","pinyin":"lái","arabic":"to come"},{"id":"12-13","hanzi":"公司","pinyin":"gōngsī","arabic":"company / office"},{"id":"12-14","hanzi":"生病","pinyin":"shēngbìng","arabic":"to get sick / to fall ill"},{"id":"12-15","hanzi":"看病","pinyin":"kànbìng","arabic":"to see a doctor"},{"id":"12-16","hanzi":"病","pinyin":"bìng","arabic":"illness / to fall sick"},{"id":"12-17","hanzi":"药","pinyin":"yào","arabic":"medicine / medication"},{"id":"12-18","hanzi":"一点儿","pinyin":"yìdiǎnr","arabic":"a little / some (before nouns)"},{"id":"12-19","hanzi":"回","pinyin":"huí","arabic":"to return / to go back"},{"id":"12-20","hanzi":"再","pinyin":"zài","arabic":"then / after that"},{"id":"12-21","hanzi":"喝","pinyin":"hē","arabic":"to drink"},{"id":"12-22","hanzi":"热","pinyin":"rè","arabic":"hot / warm"},{"id":"12-23","hanzi":"水","pinyin":"shuǐ","arabic":"water"}],"sentences":[{"id":"12-s1","hanzi":"今天天气怎么样？","pinyin":"Jīntiān tiānqì zěnmeyàng?","arabic":"How is the weather today?","segments":["今天","天气","怎么样","？"],"targetBlank":"天气","blankDistractors":["这里","下雨","觉得"]},{"id":"12-s2","hanzi":"这里的天不太好，下雨了。","pinyin":"Zhèlǐ de tiān bú tài hǎo, xià yǔ le.","arabic":"The weather here is not very good; it started raining.","segments":["这里","的","天","不","太","好","，","下雨","了","。"],"targetBlank":"下雨","blankDistractors":["生病","看病","有点儿"]},{"id":"12-s3","hanzi":"雨大吗？","pinyin":"Yǔ dà ma?","arabic":"Is the rain heavy?","segments":["雨","大","吗","？"],"targetBlank":"雨","blankDistractors":["病","药","回"]},{"id":"12-s4","hanzi":"有点儿大，我觉得很冷。","pinyin":"Yǒudiǎnr dà, wǒ juéde hěn lěng.","arabic":"A bit heavy; I feel very cold.","segments":["有点儿","大","，","我","觉得","很","冷","。"],"targetBlank":"觉得","blankDistractors":["下","雪","来"]},{"id":"12-s5","hanzi":"昨天下雪了。","pinyin":"Zuótiān xià xuě le.","arabic":"It snowed yesterday.","segments":["昨天","下雪","了","。"],"targetBlank":"了","blankDistractors":["下雨","有点儿","觉得"]},{"id":"12-s6","hanzi":"是的，太冷了。","pinyin":"Shì de, tài lěng le.","arabic":"Yes, it is way too cold.","segments":["是的","，","太","冷","了","。"],"targetBlank":"了","blankDistractors":["有点儿","觉得","公司"]},{"id":"12-s7","hanzi":"你昨天没来公司，生病了？","pinyin":"Nǐ zuótiān méi lái gōngsī, shēngbìng le?","arabic":"You did not come to the company yesterday; were you sick?","segments":["你","昨天","没","来","公司","，","生病","了","？"],"targetBlank":"公司","blankDistractors":["这里","天","下雨"]},{"id":"12-s8","hanzi":"对，我昨天去医院看病了。","pinyin":"Duì, wǒ zuótiān qù yīyuàn kànbìng le.","arabic":"Yes, I went to the hospital to see a doctor yesterday.","segments":["对","，","我","昨天","去","医院","看病","了","。"],"targetBlank":"看病","blankDistractors":["天","下雨","了"]},{"id":"12-s9","hanzi":"医生，我病了。","pinyin":"Yīshēng, wǒ bìng le.","arabic":"Doctor, I am sick.","segments":["医生","，","我","病","了","。"],"targetBlank":"病","blankDistractors":["下雨","了","雨"]},{"id":"12-s10","hanzi":"我看看。你觉得怎么样？","pinyin":"Wǒ kànkan. Nǐ juéde zěnmeyàng?","arabic":"Let me take a look. How do you feel?","segments":["我","看看","。","你","觉得","怎么样","？"],"targetBlank":"觉得","blankDistractors":["雨","有点儿","冷"]},{"id":"12-s11","hanzi":"好的，吃一点儿药，今天休息半天吧。","pinyin":"Hǎo de, chī yìdiǎnr yào, jīntiān xiūxi bàn tiān ba.","arabic":"Okay, take a little medicine and rest for half a day today.","segments":["好的","，","吃","一点儿","药","，","今天","休息","半天","吧","。"],"targetBlank":"一点儿","blankDistractors":["雪","来","公司"]},{"id":"12-s12","hanzi":"回家后再喝些热水。","pinyin":"Huí jiā hòu zài hē xiē rè shuǐ.","arabic":"After returning home, drink some hot water.","segments":["回家","后","再","喝","些","热水","。"],"targetBlank":"喝","blankDistractors":["病","药","一点儿"]},{"id":"12-s13","hanzi":"外面下大雨呢。","pinyin":"Wàimian xià dà yǔ ne.","arabic":"It is raining heavily outside right now.","segments":["外面","下","大雨","呢","。"],"targetBlank":"下","blankDistractors":["药","一点儿","回"]},{"id":"12-s14","hanzi":"下大雪了，弟弟很高兴。","pinyin":"Xià dà xuě le, dìdi hěn gāoxìng.","arabic":"It snowed heavily, and my younger brother is very happy.","segments":["下","大雪","了","，","弟弟","很","高兴","。"],"targetBlank":"了","blankDistractors":["喝","热","水"]},{"id":"12-s15","hanzi":"妈妈生病了，现在要去看病。","pinyin":"Māma shēngbìng le, xiànzài yào qù kànbìng.","arabic":"Mom got sick and needs to go see a doctor now.","segments":["妈妈","生病","了","，","现在","要","去","看病","。"],"targetBlank":"生病","blankDistractors":["这里","下雨","觉得"]},{"id":"12-s16","hanzi":"天气太热了，多喝点儿水吧。","pinyin":"Tiānqì tài rè le, duō hē diǎnr shuǐ ba.","arabic":"The weather is too hot; drink some more water.","segments":["天气","太","热","了","，","多","喝","点","儿","水","吧","。"],"targetBlank":"天气","blankDistractors":["雨","有点儿","冷"]},{"id":"12-s17","hanzi":"你们吃了饭再回家吧。","pinyin":"Nǐmen chī le fàn zài huí jiā ba.","arabic":"Eat your meal first, then go home.","segments":["你们","吃","了","饭","再","回家","吧","。"],"targetBlank":"了","blankDistractors":["病","药","喝"]},{"id":"12-s18","hanzi":"请问，有热水吗？","pinyin":"Qǐngwèn, yǒu rè shuǐ ma?","arabic":"Excuse me, is there hot water?","segments":["请问","，","有","热水","吗","？"],"targetBlank":"请问","blankDistractors":["天","了","雨"]}]},{"id":13,"chineseNumeral":"十三","titleAr":"Chapter 13","subtitleAr":"Please Give Me a Cup of Tea (请给我一杯茶)","vocab":[{"id":"13-1","hanzi":"可以","pinyin":"kěyǐ","arabic":"may / can / to be allowed to"},{"id":"13-2","hanzi":"再","pinyin":"zài","arabic":"again / once more"},{"id":"13-3","hanzi":"问题","pinyin":"wèntí","arabic":"question / problem"},{"id":"13-4","hanzi":"卖","pinyin":"mài","arabic":"to sell"},{"id":"13-5","hanzi":"打电话","pinyin":"dǎ diànhuà","arabic":"to make a phone call"},{"id":"13-6","hanzi":"一下","pinyin":"yíxià","arabic":"a bit / briefly (softens verbs)"},{"id":"13-7","hanzi":"服务员","pinyin":"fúwùyuán","arabic":"waiter / server / attendant"},{"id":"13-8","hanzi":"女士","pinyin":"nǚshì","arabic":"madam / lady / Ms."},{"id":"13-9","hanzi":"请","pinyin":"qǐng","arabic":"please"},{"id":"13-10","hanzi":"坐","pinyin":"zuò","arabic":"to sit"},{"id":"13-11","hanzi":"给","pinyin":"gěi","arabic":"to give"},{"id":"13-12","hanzi":"杯","pinyin":"bēi","arabic":"cup / glass (measure word)"},{"id":"13-13","hanzi":"要","pinyin":"yào","arabic":"to order / to want"},{"id":"13-14","hanzi":"早饭","pinyin":"zǎofàn","arabic":"breakfast"},{"id":"13-15","hanzi":"这个","pinyin":"zhège","arabic":"this (one)"},{"id":"13-16","hanzi":"面包","pinyin":"miànbāo","arabic":"bread"},{"id":"13-17","hanzi":"鸡蛋","pinyin":"jīdàn","arabic":"egg (chicken egg)"},{"id":"13-18","hanzi":"先生","pinyin":"xiānsheng","arabic":"sir / Mr."},{"id":"13-19","hanzi":"一半","pinyin":"yíbàn","arabic":"half"},{"id":"13-20","hanzi":"茶","pinyin":"chá","arabic":"tea"}],"sentences":[{"id":"13-s1","hanzi":"王老师，我可以再问您一个问题吗？","pinyin":"Wáng lǎoshī, wǒ kěyǐ zài wèn nín yí gè wèntí ma?","arabic":"Teacher Wang, may I ask you one more question?","segments":["王老师","，","我","可以","再","问","您","一个","问题","吗","？"],"targetBlank":"可以","blankDistractors":["一下","女士","早饭"]},{"id":"13-s2","hanzi":"可以。你有什么问题？","pinyin":"Kěyǐ. Nǐ yǒu shénme wèntí?","arabic":"Sure. What is your question?","segments":["可以","。","你","有","什么","问题","？"],"targetBlank":"问题","blankDistractors":["这个","面包","鸡蛋"]},{"id":"13-s3","hanzi":"那个小店卖不卖手机？","pinyin":"Nàge xiǎo diàn mài bu mài shǒujī?","arabic":"Does that small shop sell mobile phones or not?","segments":["那个","小店","卖","不","卖","手机","？"],"targetBlank":"卖","blankDistractors":["茶","可以","问题"]},{"id":"13-s4","hanzi":"我不知道。你可以打电话问一下。","pinyin":"Wǒ bù zhīdào. Nǐ kěyǐ dǎ diànhuà wèn yíxià.","arabic":"I do not know. You can make a phone call to ask.","segments":["我","不","知道","。","你","可以","打电话","问","一下","。"],"targetBlank":"可以","blankDistractors":["卖","服务员","请"]},{"id":"13-s5","hanzi":"女士，请坐！您喝什么？","pinyin":"Nǚshì, qǐng zuò! Nín hē shénme?","arabic":"Madam, please have a seat! What would you like to drink?","segments":["女士","，","请","坐","！","您","喝","什么","？"],"targetBlank":"女士","blankDistractors":["服务员","给","杯"]},{"id":"13-s6","hanzi":"我看一下。请给我一杯牛奶。","pinyin":"Wǒ kàn yíxià. Qǐng gěi wǒ yì bēi niúnǎi.","arabic":"Let me take a look. Please give me a glass of milk.","segments":["我","看","一下","。","请","给","我","一杯","牛奶","。"],"targetBlank":"一下","blankDistractors":["茶","可以","再"]},{"id":"13-s7","hanzi":"好的。您还要什么？","pinyin":"Hǎo de. Nín hái yào shénme?","arabic":"Sure. Would you like anything else?","segments":["好的","。","您","还","要","什么","？"],"targetBlank":"要","blankDistractors":["一半","可以","再"]},{"id":"13-s8","hanzi":"我还没吃早饭，再要这个面包和鸡蛋吧。","pinyin":"Wǒ hái méi chī zǎofàn, zài yào zhège miànbāo hé jīdàn ba.","arabic":"I haven't eaten breakfast yet; I'll also have this bread and egg.","segments":["我","还","没","吃","早饭","，","再","要","这个","面包","和","鸡蛋","吧","。"],"targetBlank":"鸡蛋","blankDistractors":["女士","请","坐"]},{"id":"13-s9","hanzi":"先生，请坐！您要什么？","pinyin":"Xiānsheng, qǐng zuò! Nín yào shénme?","arabic":"Sir, please have a seat! What would you like to order?","segments":["先生","，","请","坐","！","您","要","什么","？"],"targetBlank":"先生","blankDistractors":["请","坐","给"]},{"id":"13-s10","hanzi":"我要一斤饺子。","pinyin":"Wǒ yào yì jīn jiǎozi.","arabic":"I would like one jin (500g) of dumplings.","segments":["我","要","一斤","饺子","。"],"targetBlank":"要","blankDistractors":["请","坐","给"]},{"id":"13-s11","hanzi":"40个太多了，我要一半吧。","pinyin":"Sìshí gè tài duō le, wǒ yào yíbàn ba.","arabic":"Forty is too many; I will take half.","segments":["40","个","太","多","了","，","我","要","一半","吧","。"],"targetBlank":"一半","blankDistractors":["要","早饭","这个"]},{"id":"13-s12","hanzi":"请给我一杯茶吧。","pinyin":"Qǐng gěi wǒ yì bēi chá ba.","arabic":"Please give me a cup of tea.","segments":["请","给","我","一杯","茶","吧","。"],"targetBlank":"茶","blankDistractors":["先生","一半","再"]},{"id":"13-s13","hanzi":"请你读一下这个句子。","pinyin":"Qǐng nǐ dú yíxià zhège jùzi.","arabic":"Please read this sentence.","segments":["请","你","读","一下","这个","句子","。"],"targetBlank":"一下","blankDistractors":["可以","问题","女士"]},{"id":"13-s14","hanzi":"白家月给安妮一个苹果。","pinyin":"Bái Jiāyuè gěi Ānnī yí gè píngguǒ.","arabic":"Bai Jiayue gave Annie an apple.","segments":["白家月","给","安妮","一个","苹果","。"],"targetBlank":"给","blankDistractors":["卖","请","坐"]},{"id":"13-s15","hanzi":"我问老师两个问题。","pinyin":"Wǒ wèn lǎoshī liǎng gè wèntí.","arabic":"I asked the teacher two questions.","segments":["我","问","老师","两个","问题","。"],"targetBlank":"问题","blankDistractors":["这个","面包","鸡蛋"]},{"id":"13-s16","hanzi":"这个苹果我们一人一半吧。","pinyin":"Zhège píngguǒ wǒmen yì rén yíbàn ba.","arabic":"Let's split this apple in half between us.","segments":["这个","苹果","我们","一人","一半","吧","。"],"targetBlank":"一半","blankDistractors":["再","卖","打电话"]},{"id":"13-s17","hanzi":"很多中国人喜欢喝茶。","pinyin":"Hěn duō Zhōngguórén xǐhuan hē chá.","arabic":"Many Chinese people like drinking tea.","segments":["很","多","中国人","喜欢","喝","茶","。"],"targetBlank":"茶","blankDistractors":["一下","服务员","女士"]},{"id":"13-s18","hanzi":"今天学校的早饭很好吃。","pinyin":"Jīntiān xuéxiào de zǎofàn hěn hǎochī.","arabic":"The school breakfast today is very delicious.","segments":["今天","学校","的","早饭","很","好吃","。"],"targetBlank":"早饭","blankDistractors":["请","坐","给"]}]},{"id":14,"chineseNumeral":"十四","titleAr":"Chapter 14","subtitleAr":"I Watched a Movie (我看了一个电影)","vocab":[{"id":"14-1","hanzi":"上","pinyin":"shàng","arabic":"to board / to get on / to attend (school)"},{"id":"14-2","hanzi":"火车","pinyin":"huǒchē","arabic":"train"},{"id":"14-3","hanzi":"中午","pinyin":"zhōngwǔ","arabic":"noon / midday"},{"id":"14-4","hanzi":"开","pinyin":"kāi","arabic":"to depart / to start moving (vehicles)"},{"id":"14-5","hanzi":"有些","pinyin":"yǒuxiē","arabic":"some"},{"id":"14-6","hanzi":"有的","pinyin":"yǒude","arabic":"some (of them)"},{"id":"14-7","hanzi":"了","pinyin":"le","arabic":"completed-action particle (after verb)"},{"id":"14-8","hanzi":"写","pinyin":"xiě","arabic":"to write"},{"id":"14-9","hanzi":"都","pinyin":"dōu","arabic":"all / both"},{"id":"14-10","hanzi":"听见","pinyin":"tīngjiàn","arabic":"to hear"},{"id":"14-11","hanzi":"不要","pinyin":"búyào","arabic":"do not (prohibition)"},{"id":"14-12","hanzi":"说话","pinyin":"shuōhuà","arabic":"to speak / to talk"},{"id":"14-13","hanzi":"听","pinyin":"tīng","arabic":"to listen"},{"id":"14-14","hanzi":"哪些","pinyin":"nǎxiē","arabic":"which (plural)"},{"id":"14-15","hanzi":"字","pinyin":"zì","arabic":"character / written word"},{"id":"14-16","hanzi":"汉语","pinyin":"Hànyǔ","arabic":"Mandarin Chinese language"},{"id":"14-17","hanzi":"汉字","pinyin":"Hànzì","arabic":"Chinese characters (Hanzi)"},{"id":"14-18","hanzi":"明年","pinyin":"míngnián","arabic":"next year"},{"id":"14-19","hanzi":"中学","pinyin":"zhōngxué","arabic":"middle school / secondary school"},{"id":"14-20","hanzi":"小学","pinyin":"xiǎoxué","arabic":"elementary school / primary school"},{"id":"14-21","hanzi":"中学生","pinyin":"zhōngxuéshēng","arabic":"middle school student"},{"id":"14-22","hanzi":"小学生","pinyin":"xiǎoxuéshēng","arabic":"elementary school student"},{"id":"14-23","hanzi":"上学","pinyin":"shàngxué","arabic":"to attend school / to go to school"},{"id":"14-24","hanzi":"他们","pinyin":"tāmen","arabic":"they / them (masculine or mixed)"},{"id":"14-25","hanzi":"她们","pinyin":"tāmen","arabic":"they / them (feminine)"},{"id":"14-26","hanzi":"它们","pinyin":"tāmen","arabic":"they / them (animals & objects)"},{"id":"14-27","hanzi":"晚","pinyin":"wǎn","arabic":"late"}],"sentences":[{"id":"14-s1","hanzi":"你们上火车后看见王老师了吗？","pinyin":"Nǐmen shàng huǒchē hòu kànjiàn Wáng lǎoshī le ma?","arabic":"Did you all see Teacher Wang after boarding the train?","segments":["你们","上","火车","后","看见","王老师","了","吗","？"],"targetBlank":"火车","blankDistractors":["中午","有些","有的"]},{"id":"14-s2","hanzi":"没看见。中午车开后，有些人在看书，有些人睡觉了。","pinyin":"Méi kànjiàn. Zhōngwǔ chē kāi hòu, yǒuxiē rén zài kàn shū, yǒuxiē rén shuìjiào le.","arabic":"We didn't see her. After the train departed at noon, some people were reading and some went to sleep.","segments":["没","看见","。","中午","车","开","后","，","有些","人","在","看","书","，","有些","人","睡觉","了","。"],"targetBlank":"有些","blankDistractors":["不要","说话","哪些"]},{"id":"14-s3","hanzi":"我看了一个电影。","pinyin":"Wǒ kànle yí gè diànyǐng.","arabic":"I watched a movie.","segments":["我","看","了","一个","电影","。"],"targetBlank":"了","blankDistractors":["晚","火车","中午"]},{"id":"14-s4","hanzi":"你们会说汉语了，也会写汉字了吗？","pinyin":"Nǐmen huì shuō Hànyǔ le, yě huì xiě Hànzì le ma?","arabic":"You can speak Chinese now; can you write Chinese characters too?","segments":["你们","会","说","汉语","了","，","也","会","写","汉字","了","吗","？"],"targetBlank":"汉字","blankDistractors":["中学","小学","上学"]},{"id":"14-s5","hanzi":"我们都会写了。","pinyin":"Wǒmen dōu huì xiě le.","arabic":"We can all write them now.","segments":["我们","都","会","写","了","。"],"targetBlank":"写","blankDistractors":["哪些","汉语","汉字"]},{"id":"14-s6","hanzi":"老师，我听不见。","pinyin":"Lǎoshī, wǒ tīng bú jiàn.","arabic":"Teacher, I cannot hear.","segments":["老师","，","我","听不见","。"],"targetBlank":"老师","blankDistractors":["她们","它们","上"]},{"id":"14-s7","hanzi":"请大家不要说话！请听老师的问题：你们都会写哪些汉字了？","pinyin":"Qǐng dàjiā búyào shuōhuà! Qǐng tīng lǎoshī de wèntí: Nǐmen dōu huì xiě nǎxiē Hànzì le?","arabic":"Please don't talk, everyone! Listen to the teacher's question: Which Chinese characters can you all write now?","segments":["请","大家","不要","说话","！","请","听","老师","的","问题","：","你们","都","会","写","哪些","汉字","了","？"],"targetBlank":"哪些","blankDistractors":["上","火车","中午"]},{"id":"14-s8","hanzi":"我会写这些字了，您看！","pinyin":"Wǒ huì xiě zhèxiē zì le, nín kàn!","arabic":"I can write these characters now—take a look!","segments":["我","会","写","这些","字","了","，","您","看","！"],"targetBlank":"字","blankDistractors":["他们","她们","它们"]},{"id":"14-s9","hanzi":"明年女儿上中学。","pinyin":"Míngnián nǚ’ér shàng zhōngxué.","arabic":"Next year our daughter will start middle school.","segments":["明年","女儿","上","中学","。"],"targetBlank":"明年","blankDistractors":["上","火车","中午"]},{"id":"14-s10","hanzi":"对。儿子也上小学了。","pinyin":"Duì. Érzi yě shàng xiǎoxué le.","arabic":"Right. Our son has started elementary school too.","segments":["对","。","儿子","也","上","小学","了","。"],"targetBlank":"小学","blankDistractors":["开","有些","有的"]},{"id":"14-s11","hanzi":"我们家有了一个中学生，还有了一个小学生。","pinyin":"Wǒmen jiā yǒule yí gè zhōngxuéshēng, hái yǒule yí gè xiǎoxuéshēng.","arabic":"Our family now has a middle school student and an elementary school student.","segments":["我们","家","有","了","一个","中学生","，","还","有","了","一个","小学生","。"],"targetBlank":"中学生","blankDistractors":["都","听见","不要"]},{"id":"14-s12","hanzi":"上学后，他们都忙了。","pinyin":"Shàngxué hòu, tāmen dōu máng le.","arabic":"After starting school, they all became busy.","segments":["上学","后","，","他们","都","忙","了","。"],"targetBlank":"他们","blankDistractors":["说话","听","哪些"]},{"id":"14-s13","hanzi":"是的。太晚了，睡觉吧。","pinyin":"Shì de. Tài wǎn le, shuìjiào ba.","arabic":"Yes. It's too late—let's go to sleep.","segments":["是的","。","太","晚","了","，","睡觉","吧","。"],"targetBlank":"晚","blankDistractors":["说话","听","哪些"]},{"id":"14-s14","hanzi":"我们坐火车去北京吧。","pinyin":"Wǒmen zuò huǒchē qù Běijīng ba.","arabic":"Let's take the train to Beijing.","segments":["我们","坐","火车","去","北京","吧","。"],"targetBlank":"火车","blankDistractors":["字","汉语","汉字"]},{"id":"14-s15","hanzi":"同学们都没听见。","pinyin":"Tóngxuémen dōu méi tīngjiàn.","arabic":"None of the classmates heard it.","segments":["同学们","都","没","听见","。"],"targetBlank":"听见","blankDistractors":["小学","中学生","小学生"]},{"id":"14-s16","hanzi":"我昨天没去商店买东西。","pinyin":"Wǒ zuótiān méi qù shāngdiàn mǎi dōngxi.","arabic":"I did not go to the store to buy anything yesterday.","segments":["我","昨天","没","去","商店","买","东西","。"],"targetBlank":"昨天","blankDistractors":["中学","小学","中学生"]},{"id":"14-s17","hanzi":"我家有一只猫和一只狗，我很喜欢它们。","pinyin":"Wǒ jiā yǒu yì zhī māo hé yì zhī gǒu, wǒ hěn xǐhuan tāmen.","arabic":"My family has a cat and a dog, and I like them very much.","segments":["我","家","有","一只","猫","和","一只","狗","，","我","很","喜欢","它们","。"],"targetBlank":"它们","blankDistractors":["上学","他们","她们"]},{"id":"14-s18","hanzi":"对不起，我今天来晚了。","pinyin":"Duìbuqǐ, wǒ jīntiān lái wǎn le.","arabic":"Sorry, I arrived late today.","segments":["对不起","，","我","今天","来","晚","了","。"],"targetBlank":"了","blankDistractors":["上","开","写"]}]},{"id":15,"chineseNumeral":"十五","titleAr":"Chapter 15","subtitleAr":"See You at Daxing Airport! (大兴机场见！)","vocab":[{"id":"15-1","hanzi":"爱","pinyin":"ài","arabic":"to love"},{"id":"15-2","hanzi":"哪个","pinyin":"nǎge","arabic":"which one"},{"id":"15-3","hanzi":"去年","pinyin":"qùnián","arabic":"last year"},{"id":"15-4","hanzi":"男朋友","pinyin":"nánpéngyou","arabic":"boyfriend"},{"id":"15-5","hanzi":"几","pinyin":"jǐ","arabic":"several / a few"},{"id":"15-6","hanzi":"年","pinyin":"nián","arabic":"year"},{"id":"15-7","hanzi":"好玩儿","pinyin":"hǎowánr","arabic":"fun / interesting"},{"id":"15-8","hanzi":"西安","pinyin":"Xī'ān","arabic":"Xi'an (city)"},{"id":"15-9","hanzi":"北京","pinyin":"Běijīng","arabic":"Beijing (capital of China)"},{"id":"15-10","hanzi":"飞机","pinyin":"fēijī","arabic":"airplane"},{"id":"15-11","hanzi":"要","pinyin":"yào","arabic":"to take / to require (time)"},{"id":"15-12","hanzi":"小时","pinyin":"xiǎoshí","arabic":"hour"},{"id":"15-13","hanzi":"家人","pinyin":"jiārén","arabic":"family members"},{"id":"15-14","hanzi":"时间","pinyin":"shíjiān","arabic":"time"},{"id":"15-15","hanzi":"机场","pinyin":"jīchǎng","arabic":"airport"},{"id":"15-16","hanzi":"接","pinyin":"jiē","arabic":"to pick up / to meet (someone arriving)"},{"id":"15-17","hanzi":"住","pinyin":"zhù","arabic":"to stay / to live"},{"id":"15-18","hanzi":"早","pinyin":"zǎo","arabic":"early"},{"id":"15-19","hanzi":"那","pinyin":"nà","arabic":"then / in that case"},{"id":"15-20","hanzi":"大兴机场","pinyin":"Dàxīng Jīchǎng","arabic":"Beijing Daxing International Airport"}],"sentences":[{"id":"15-s1","hanzi":"你们爱吃哪个菜？","pinyin":"Nǐmen ài chī nǎge cài?","arabic":"Which dish do you all love to eat?","segments":["你们","爱","吃","哪个","菜","？"],"targetBlank":"哪个","blankDistractors":["去年","西安","北京"]},{"id":"15-s2","hanzi":"我喜欢这个，也喜欢那个。","pinyin":"Wǒ xǐhuan zhège, yě xǐhuan nàge.","arabic":"I like this one, and I like that one too.","segments":["我","喜欢","这个","，","也","喜欢","那个","。"],"targetBlank":"喜欢","blankDistractors":["北京","飞机","小时"]},{"id":"15-s3","hanzi":"这些菜都好吃，还很好看。","pinyin":"Zhèxiē cài dōu hǎochī, hái hěn hǎokàn.","arabic":"All of these dishes are delicious, and they look great too.","segments":["这些","菜","都","好吃","，","还","很","好看","。"],"targetBlank":"这些","blankDistractors":["家人","时间","机场"]},{"id":"15-s4","hanzi":"我爱吃中国菜，也喜欢做。大家多吃点儿。","pinyin":"Wǒ ài chī Zhōngguó cài, yě xǐhuan zuò. Dàjiā duō chī diǎnr.","arabic":"I love eating Chinese food, and I like cooking it too. Please eat more, everyone.","segments":["我","爱","吃","中国菜","，","也","喜欢","做","。","大家","多","吃","点","儿","。"],"targetBlank":"爱","blankDistractors":["男朋友","好玩儿","西安"]},{"id":"15-s5","hanzi":"你们都想去哪儿？","pinyin":"Nǐmen dōu xiǎng qù nǎr?","arabic":"Where do you all want to go?","segments":["你们","都","想","去","哪儿","？"],"targetBlank":"你们","blankDistractors":["年","好玩儿","要"]},{"id":"15-s6","hanzi":"去年我和男朋友去了西安，今年我想去北京。","pinyin":"Qùnián wǒ hé nánpéngyou qùle Xī'ān, jīnnián wǒ xiǎng qù Běijīng.","arabic":"Last year my boyfriend and I went to Xi'an; this year I want to go to Beijing.","segments":["去年","我","和","男朋友","去","了","西安","，","今年","我","想","去","北京","。"],"targetBlank":"男朋友","blankDistractors":["爱","哪个","去年"]},{"id":"15-s7","hanzi":"前几年我去了西安，非常好玩儿。今年我也想去北京。","pinyin":"Qián jǐ nián wǒ qùle Xī'ān, fēicháng hǎowánr. Jīnnián wǒ yě xiǎng qù Běijīng.","arabic":"A few years ago I went to Xi'an and it was so much fun. This year I want to go to Beijing too.","segments":["前","几","年","我","去","了","西安","，","非常","好玩儿","。","今年","我","也","想","去","北京","。"],"targetBlank":"西安","blankDistractors":["男朋友","几","年"]},{"id":"15-s8","hanzi":"我和王老师都是北京人，北京非常漂亮。","pinyin":"Wǒ hé Wáng lǎoshī dōu shì Běijīng rén, Běijīng fēicháng piàoliang.","arabic":"Teacher Wang and I are both from Beijing; Beijing is extremely beautiful.","segments":["我","和","王老师","都","是","北京","人","，","北京","非常","漂亮","。"],"targetBlank":"北京","blankDistractors":["去年","男朋友","几"]},{"id":"15-s9","hanzi":"你们的飞机到北京要几个小时？","pinyin":"Nǐmen de fēijī dào Běijīng yào jǐ gè xiǎoshí?","arabic":"How many hours does your flight to Beijing take?","segments":["你们","的","飞机","到","北京","要","几个","小时","？"],"targetBlank":"小时","blankDistractors":["飞机","要","家人"]},{"id":"15-s10","hanzi":"九个小时。","pinyin":"Jiǔ gè xiǎoshí.","arabic":"Nine hours.","segments":["九个","小时","。"],"targetBlank":"小时","blankDistractors":["北京","飞机","要"]},{"id":"15-s11","hanzi":"我家人北京，星期天我姐姐也有时间，她可以去机场接你们，你们也可以住我家。","pinyin":"Wǒ jiārén dōu zài Běijīng, Xīngqītiān wǒ jiějie yě yǒu shíjiān, tā kěyǐ qù jīchǎng jiē nǐmen, nǐmen yě kěyǐ zhù wǒ jiā.","arabic":"My family is in Beijing, and my older sister is free on Sunday too; she can pick you up at the airport, and you can stay at my home.","segments":["我","家人","北京","，","星期天","我","姐姐","也","有","时间","，","她","可以","去","机场","接","你们","，","你们","也","可以","住","我","家","。"],"targetBlank":"时间","blankDistractors":["早","那","大兴机场"]},{"id":"15-s12","hanzi":"我们星期日早上八点到大兴机场，早不早？","pinyin":"Wǒmen Xīngqīrì zǎoshang bā diǎn dào Dàxīng Jīchǎng, zǎo bu zǎo?","arabic":"We arrive at Daxing Airport at 8:00 AM on Sunday—is that too early?","segments":["我们","星期日","早上","八点","到","大兴机场","，","早","不","早","？"],"targetBlank":"大兴机场","blankDistractors":["住","早","那"]},{"id":"15-s13","hanzi":"不早。","pinyin":"Bù zǎo.","arabic":"Not early at all.","segments":["不","早","。"],"targetBlank":"早","blankDistractors":["那","大兴机场","爱"]},{"id":"15-s14","hanzi":"谢谢老师！那我们和您姐姐在大兴机场见！","pinyin":"Xièxie lǎoshī! Nà wǒmen hé nín jiějie zài Dàxīng Jīchǎng jiàn!","arabic":"Thank you, Teacher! Then we will see your older sister at Daxing Airport!","segments":["谢谢","老师","！","那","我们","和","您","姐姐","在","大兴机场","见","！"],"targetBlank":"大兴机场","blankDistractors":["男朋友","几","年"]},{"id":"15-s15","hanzi":"我们坐飞机去北京吧。","pinyin":"Wǒmen zuò fēijī qù Běijīng ba.","arabic":"Let's fly to Beijing by airplane.","segments":["我们","坐","飞机","去","北京","吧","。"],"targetBlank":"飞机","blankDistractors":["时间","机场","爱"]},{"id":"15-s16","hanzi":"明天早上我要去机场接朋友。","pinyin":"Míngtiān zǎoshang wǒ yào qù jīchǎng jiē péngyou.","arabic":"Tomorrow morning I am going to the airport to pick up a friend.","segments":["明天","早上","我","要","去","机场","接","朋友","。"],"targetBlank":"机场","blankDistractors":["几","年","好玩儿"]},{"id":"15-s17","hanzi":"我们要在这里住三天。","pinyin":"Wǒmen yào zài zhèlǐ zhù sān tiān.","arabic":"We are going to stay here for three days.","segments":["我们","要","在","这里","住","三天","。"],"targetBlank":"要","blankDistractors":["北京","飞机","小时"]},{"id":"15-s18","hanzi":"我喜欢喝中国茶，还喜欢吃中国菜。","pinyin":"Wǒ xǐhuan hē Zhōngguó chá, hái xǐhuan chī Zhōngguó cài.","arabic":"I like drinking Chinese tea and also like eating Chinese food.","segments":["我","喜欢","喝","中国茶","，","还","喜欢","吃","中国菜","。"],"targetBlank":"喜欢","blankDistractors":["几","年","好玩儿"]}]}]</script>
     <script>
       (function () {
         'use strict';
@@ -3024,9 +3179,35 @@
           'https://script.google.com/macros/s/AKfycbyvo-0qAPM2L3yxNLfE5CVGMzHjKZVNoxIlQWCvETvQYSW0xHM0T7AwUqvzkr3Gceo2/exec';
         var STORAGE_URL_KEY = 'hsk1_en_teacher_sheets_url_v1';
         var STORAGE_THEME_KEY = 'hsk1_en_teacher_theme_v1';
+        var TEACHER_KEY_SESSION_STORAGE = 'hsk1_en_teacher_key_v1';
         var LOCAL_REGISTERED_STUDENTS_KEY = 'hsk1_en_registered_students_v1';
         var PORTAL_SETTINGS_LOCAL_KEY = 'hsk1_en_portal_settings_v1';
         var MAX_BOUND_DEVICES = 2;
+
+        function getTeacherKey() {
+          try {
+            return String(window.sessionStorage.getItem(TEACHER_KEY_SESSION_STORAGE) || '').trim();
+          } catch (e) {
+            return '';
+          }
+        }
+
+        function setTeacherKey(key) {
+          try {
+            var clean = String(key || '').trim();
+            if (clean) {
+              window.sessionStorage.setItem(TEACHER_KEY_SESSION_STORAGE, clean);
+            } else {
+              window.sessionStorage.removeItem(TEACHER_KEY_SESSION_STORAGE);
+            }
+          } catch (e) {}
+        }
+
+        function clearTeacherKey() {
+          try {
+            window.sessionStorage.removeItem(TEACHER_KEY_SESSION_STORAGE);
+          } catch (e) {}
+        }
 
         function parseBoundDeviceIds(raw) {
           var items = [];
@@ -3257,7 +3438,8 @@
           selectedReportStudent: null,
           editingAccessStudent: null,
           editingChaptersSet: {},
-          lastGenerated: null
+          lastGenerated: null,
+          teacherSessionVerified: false
         };
 
         // DOM references
@@ -3383,6 +3565,7 @@
         var elAccessDeviceStatusText = document.getElementById('accessDeviceStatusText');
         var elAccessDeviceList = document.getElementById('accessDeviceList');
         var elResetDeviceBtn = document.getElementById('resetDeviceBtn');
+        var elToggleBanStudentBtn = document.getElementById('toggleBanStudentBtn');
         var elDeactivateStudentBtn = document.getElementById('deactivateStudentBtn');
         var elDeleteStudentBtn = document.getElementById('deleteStudentBtn');
         var elDeleteConfirmBar = document.getElementById('deleteConfirmBar');
@@ -3427,6 +3610,21 @@
         var elUrlInput = document.getElementById('scriptUrlInput');
         var elResetDefaultUrlBtn = document.getElementById('resetDefaultUrlBtn');
         var elToastStack = document.getElementById('toastStack');
+        var elTeacherLogoutBtn = document.getElementById('teacherLogoutBtn');
+        var elTeacherLoginBackdrop = document.getElementById('teacherLoginBackdrop');
+        var elTeacherLoginForm = document.getElementById('teacherLoginForm');
+        var elTeacherKeyInput = document.getElementById('teacherKeyInput');
+        var elToggleTeacherKeyVisBtn = document.getElementById('toggleTeacherKeyVisBtn');
+        var elTeacherLoginError = document.getElementById('teacherLoginError');
+        var elTeacherLoginSubmitBtn = document.getElementById('teacherLoginSubmitBtn');
+        var elTeacherLoginSubmitLabel = document.getElementById('teacherLoginSubmitLabel');
+        var elTeacherGateOpenSettingsBtn = document.getElementById('teacherGateOpenSettingsBtn');
+        var elSyncCurriculumBtn = document.getElementById('syncCurriculumBtn');
+        var elSyncCurriculumBtnLabel = document.getElementById('syncCurriculumBtnLabel');
+        var elSyncCurriculumPanelBtn = document.getElementById('syncCurriculumPanelBtn');
+        var elSyncCurriculumPanelBtnLabel = document.getElementById('syncCurriculumPanelBtnLabel');
+        var elCurriculumSyncStatusBadge = document.getElementById('curriculumSyncStatusBadge');
+        var elCurriculumSyncStatusMeta = document.getElementById('curriculumSyncStatusMeta');
 
         var navButtons = Array.prototype.slice.call(document.querySelectorAll('.sidebar-nav .nav-item'));
         var tabPanels = {
@@ -3822,7 +4020,8 @@
             chapterExamResults: parseChapterExamResults(row.chapterExamResults || row.hskMockResults),
             finalExamResults: parseFinalExamResults(row.finalExamResults || row.hskPatternStats),
             unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-            boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(row.boundDeviceId))
+            boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(row.boundDeviceId)),
+            status: row.status ? String(row.status).trim() : 'Active'
           };
         }
 
@@ -3951,11 +4150,13 @@
             var deviceIdsPreview = boundDevices.map(function (id) { return id.slice(0, 12); }).join(' · ');
             var grade = getOverallGrade(s.accuracyPercent, s.totalSolved);
 
+            var isBanned = String(s.status || 'Active').toLowerCase() !== 'active';
+
             return (
               '<tr class="data-row">' +
               '<td>' +
               '<div class="student-primary-cell">' +
-              '<span class="student-name">' + escapeHtml(s.studentName) + '</span>' +
+              '<span class="student-name">' + escapeHtml(s.studentName) + (isBanned ? ' <span class="tone-crimson" style="font-size:11px;font-weight:800">(Banned)</span>' : '') + '</span>' +
               '<span class="student-code-sub font-mono" dir="ltr" style="text-align:left">' + escapeHtml(s.studentCode) + '</span>' +
               '</div>' +
               '</td>' +
@@ -4280,6 +4481,10 @@
 
           renderAllAccessGrids();
           renderAccessDevicePanel(student.boundDeviceId);
+          if (elToggleBanStudentBtn) {
+            var isCurrentlyBanned = String(student.status || 'Active').toLowerCase() !== 'active';
+            elToggleBanStudentBtn.textContent = isCurrentlyBanned ? 'Reactivate Account' : 'Ban Student';
+          }
 
           elAccessBackdrop.classList.add('open');
           document.body.classList.add('modal-open');
@@ -4299,6 +4504,94 @@
           state.editingChaptersSet = fillEditingSetFromList(chaptersList);
           renderAllAccessGrids();
           showToast('Preset prepared: ' + label + ' — click "Save & Apply Permissions" to confirm.');
+        }
+
+        function openTeacherLoginGate(message) {
+          document.body.classList.add('teacher-locked');
+          if (elTeacherLoginError) {
+            elTeacherLoginError.textContent = message || '';
+            if (message) elTeacherLoginError.classList.add('visible');
+            else elTeacherLoginError.classList.remove('visible');
+          }
+          if (elTeacherLoginBackdrop) {
+            elTeacherLoginBackdrop.classList.add('open');
+          }
+          if (elTeacherKeyInput) {
+            elTeacherKeyInput.value = '';
+            setTimeout(function () { elTeacherKeyInput.focus(); }, 40);
+          }
+        }
+
+        function closeTeacherLoginGate() {
+          document.body.classList.remove('teacher-locked');
+          if (elTeacherLoginBackdrop) {
+            elTeacherLoginBackdrop.classList.remove('open');
+          }
+          if (elTeacherLoginError) {
+            elTeacherLoginError.textContent = '';
+            elTeacherLoginError.classList.remove('visible');
+          }
+        }
+
+        function handleTeacherUnauthorized(message) {
+          state.teacherSessionVerified = false;
+          clearTeacherKey();
+          state.students = [];
+          state.results = [];
+          state.exams = [];
+          state.wrongLog = [];
+          closeAccessModal();
+          closeReportModal();
+          renderAllViews();
+          elConnectionStatus.textContent = 'Authentication Required';
+          elConnectionStatus.className = 'tone-crimson';
+          openTeacherLoginGate(message || 'Teacher authentication required. Enter your TEACHER_KEY.');
+        }
+
+        function postTeacherAction(url, payload) {
+          var key = getTeacherKey();
+          if (!key) {
+            handleTeacherUnauthorized('Session expired. Please enter your TEACHER_KEY.');
+            return Promise.reject(new Error('Missing teacherKey'));
+          }
+          var bodyObj = Object.assign({}, payload, { teacherKey: key });
+          var serialized = JSON.stringify(bodyObj);
+
+          return fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: serialized
+          })
+            .then(function (res) {
+              if (!res.ok) throw new Error('HTTP ' + res.status);
+              return res.json().catch(function () { return { ok: true }; });
+            })
+            .then(function (data) {
+              if (data && data.unauthorized === true) {
+                handleTeacherUnauthorized(data.error || 'Unauthorized: Invalid teacherKey.');
+                throw new Error('Unauthorized');
+              }
+              if (data && data.ok === false && data.error) {
+                throw new Error(data.error);
+              }
+              return data;
+            })
+            .catch(function (err) {
+              if (err && (err.message === 'Unauthorized' || err.message === 'Missing teacherKey')) {
+                throw err;
+              }
+              if (err && err.message && err.message.indexOf('HTTP ') === -1 && err.name !== 'TypeError') {
+                throw err;
+              }
+              return fetch(url, {
+                method: 'POST',
+                mode: 'no-cors',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: serialized
+              }).then(function () {
+                return { ok: true, opaque: true };
+              });
+            });
         }
 
         function handleSaveAccess() {
@@ -4335,24 +4628,20 @@
           var url = getSavedUrl();
           elSaveAccessBtn.disabled = true;
 
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'updateAccess',
-              studentId: target.studentId || target.studentCode,
-              studentName: target.studentName,
-              studentCode: target.studentCode,
-              unlockedAccess: nextAccess
-            })
+          postTeacherAction(url, {
+            action: 'updateAccess',
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode,
+            unlockedAccess: nextAccess
           })
             .then(function () {
               showToast('Permissions saved for "' + target.studentName + '" in Google Sheets.', 'ok');
               closeAccessModal();
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Saved locally; could not reach Google Sheets right now.', 'warn');
             })
             .finally(function () {
@@ -4390,23 +4679,19 @@
           renderAllViews();
 
           var url = getSavedUrl();
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'unbindDevice',
-              studentId: target.studentId || target.studentCode,
-              studentName: target.studentName,
-              studentCode: target.studentCode,
-              deviceId: deviceIdToRemove
-            })
+          postTeacherAction(url, {
+            action: 'unbindDevice',
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode,
+            deviceId: deviceIdToRemove
           })
             .then(function () {
               showToast('Removed device from "' + target.studentName + '" (' + remaining.length + ' / ' + MAX_BOUND_DEVICES + ' bound).', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Device removed locally; could not reach Google Sheets right now.', 'warn');
             });
         }
@@ -4437,22 +4722,18 @@
           renderAllViews();
 
           var url = getSavedUrl();
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'unbindDevice',
-              studentId: target.studentId || target.studentCode,
-              studentName: target.studentName,
-              studentCode: target.studentCode
-            })
+          postTeacherAction(url, {
+            action: 'unbindDevice',
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode
           })
             .then(function () {
               showToast('All bound devices cleared for "' + target.studentName + '". They can now sign in on up to ' + MAX_BOUND_DEVICES + ' devices.', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Devices unbound locally; could not reach Google Sheets right now.', 'warn');
             });
         }
@@ -4468,6 +4749,52 @@
           } catch (e) {
             // ignore
           }
+        }
+
+        function handleToggleBanStudent() {
+          var target = state.editingAccessStudent;
+          if (!target) return;
+
+          var isCurrentlyBanned = String(target.status || 'Active').toLowerCase() !== 'active';
+          var nextStatus = isCurrentlyBanned ? 'Active' : 'Banned';
+          target.status = nextStatus;
+
+          state.students = state.students.map(function (st) {
+            if (st.uid === target.uid || st.studentCode.toLowerCase() === target.studentCode.toLowerCase()) {
+              return Object.assign({}, st, { status: nextStatus });
+            }
+            return st;
+          });
+          if (state.selectedReportStudent && state.selectedReportStudent.uid === target.uid) {
+            state.selectedReportStudent.status = nextStatus;
+          }
+          if (elToggleBanStudentBtn) {
+            elToggleBanStudentBtn.textContent = nextStatus === 'Active' ? 'Ban Student' : 'Reactivate Account';
+          }
+
+          renderAllViews();
+
+          var url = getSavedUrl();
+          postTeacherAction(url, {
+            action: 'banStudent',
+            studentId: target.studentId || target.studentCode,
+            studentName: target.studentName,
+            studentCode: target.studentCode,
+            status: nextStatus
+          })
+            .then(function () {
+              showToast(
+                nextStatus === 'Banned'
+                  ? 'Banned "' + target.studentName + '" (login and submissions blocked; Column 14 permissions kept intact).'
+                  : 'Reactivated "' + target.studentName + '" (account status is now Active).',
+                'ok'
+              );
+              setTimeout(function () { fetchStudentData(true); }, 1600);
+            })
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
+              showToast('Status updated locally; could not reach Google Sheets right now.', 'warn');
+            });
         }
 
         function handleDeactivateStudent() {
@@ -4504,35 +4831,26 @@
 
           var url = getSavedUrl();
           Promise.all([
-            fetch(url, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({
-                action: 'updateAccess',
-                studentId: target.studentId || target.studentCode,
-                studentName: target.studentName,
-                studentCode: target.studentCode,
-                unlockedAccess: lockedAccess
-              })
+            postTeacherAction(url, {
+              action: 'updateAccess',
+              studentId: target.studentId || target.studentCode,
+              studentName: target.studentName,
+              studentCode: target.studentCode,
+              unlockedAccess: lockedAccess
             }),
-            fetch(url, {
-              method: 'POST',
-              mode: 'no-cors',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({
-                action: 'unbindDevice',
-                studentId: target.studentId || target.studentCode,
-                studentName: target.studentName,
-                studentCode: target.studentCode
-              })
+            postTeacherAction(url, {
+              action: 'unbindDevice',
+              studentId: target.studentId || target.studentCode,
+              studentName: target.studentName,
+              studentCode: target.studentCode
             })
           ])
             .then(function () {
               showToast('Deactivated "' + target.studentName + '" (all chapters locked & devices cleared).', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Deactivated locally; could not reach Google Sheets right now.', 'warn');
             });
         }
@@ -4561,22 +4879,18 @@
             return;
           }
 
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'deleteStudent',
-              studentId: deletedId,
-              studentName: deletedName,
-              studentCode: deletedCode
-            })
+          postTeacherAction(url, {
+            action: 'deleteStudent',
+            studentId: deletedId,
+            studentName: deletedName,
+            studentCode: deletedCode
           })
             .then(function () {
               showToast('Deleted "' + deletedName + '" (' + deletedCode + ') from Google Sheets.', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1600);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Deleted locally; could not reach Google Sheets right now.', 'warn');
             });
         }
@@ -4637,12 +4951,7 @@
             return;
           }
 
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload)
-          })
+          postTeacherAction(url, payload)
             .then(function () {
               showToast(
                 isOn
@@ -4651,7 +4960,8 @@
                 'ok'
               );
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               showToast('Updated self-registration setting locally; could not reach Google Sheets.', 'warn');
             });
         }
@@ -6031,25 +6341,22 @@
           elGenerateBtn.disabled = true;
           elGeneratorStatus.textContent = 'Saving to Google Sheets...';
 
-          fetch(url, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({
-              action: 'registerStudent',
-              studentId: code,
-              studentName: name,
-              studentCode: code,
-              unlockedAccess: defaultAccess,
-              boundDeviceId: ''
-            })
+          postTeacherAction(url, {
+            action: 'registerStudent',
+            studentId: code,
+            studentName: name,
+            studentCode: code,
+            unlockedAccess: defaultAccess,
+            boundDeviceId: '',
+            status: 'Active'
           })
             .then(function () {
               elGeneratorStatus.textContent = 'Registered and synced to Sheets';
               showToast('Registered "' + name + '" with code ' + code + '.', 'ok');
               setTimeout(function () { fetchStudentData(true); }, 1800);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               elGeneratorStatus.textContent = 'Saved locally only';
               showToast('Saved student locally; could not reach Google Sheets.', 'warn');
             })
@@ -6105,13 +6412,14 @@
           elSidebarSyncBadge.textContent = url ? 'Connected' : 'Not Set';
           showError('');
 
+          var teacherKey = getTeacherKey();
+          if (!teacherKey) {
+            handleTeacherUnauthorized('Enter your TEACHER_KEY to access the Teacher Dashboard.');
+            return;
+          }
+
           if (!url) {
-            state.students = mergeUniqueStudents(loadLocallyRegisteredStudents(), SAMPLE_STUDENTS);
-            applySamplePreviewAnalytics();
-            elConnectionStatus.textContent = 'Demo Preview Mode';
-            elConnectionStatus.className = 'tone-amber';
-            elLastFetch.textContent = 'Last sync: Local';
-            renderAllViews();
+            openTeacherLoginGate('Configure your Google Apps Script Web App URL to verify TEACHER_KEY.');
             return;
           }
 
@@ -6121,12 +6429,23 @@
             elRefreshLabel.textContent = 'Refreshing...';
           }
 
-          fetch(url, { method: 'GET', cache: 'no-store' })
+          var sep = url.indexOf('?') >= 0 ? '&' : '?';
+          var authedUrl = url + sep + 'teacherKey=' + encodeURIComponent(teacherKey);
+
+          fetch(authedUrl, { method: 'GET', cache: 'no-store' })
             .then(function (res) {
               if (!res.ok) throw new Error('HTTP ' + res.status);
               return res.json();
             })
             .then(function (data) {
+              if (data && !Array.isArray(data) && (data.unauthorized === true || (data.ok === false && String(data.error || '').toLowerCase().indexOf('unauthorized') !== -1))) {
+                handleTeacherUnauthorized(data.error || 'Invalid teacher master key.');
+                return;
+              }
+
+              state.teacherSessionVerified = true;
+              closeTeacherLoginGate();
+
               var rows = Array.isArray(data)
                 ? data
                 : data && Array.isArray(data.students)
@@ -6155,6 +6474,10 @@
                 } catch (ePs) {}
               }
 
+              if (data && typeof data === 'object' && !Array.isArray(data) && data.curriculumStatus) {
+                updateCurriculumStatusUI(data.curriculumStatus);
+              }
+
               elConnectionStatus.textContent = 'Connected to Google Sheets';
               elConnectionStatus.className = 'tone-jade';
               elLastFetch.textContent =
@@ -6163,6 +6486,10 @@
               renderAllViews();
             })
             .catch(function () {
+              if (!state.teacherSessionVerified) {
+                handleTeacherUnauthorized('Could not verify TEACHER_KEY with Google Apps Script. Please sign in.');
+                return;
+              }
               state.students = mergeUniqueStudents(loadLocallyRegisteredStudents(), SAMPLE_STUDENTS);
               applySamplePreviewAnalytics();
               elConnectionStatus.textContent = 'Offline Fallback (Local Preview)';
@@ -6467,6 +6794,9 @@
 
         elSaveAccessBtn.addEventListener('click', handleSaveAccess);
         elResetDeviceBtn.addEventListener('click', handleUnbindDevice);
+        if (elToggleBanStudentBtn) {
+          elToggleBanStudentBtn.addEventListener('click', handleToggleBanStudent);
+        }
         if (elDeactivateStudentBtn) {
           elDeactivateStudentBtn.addEventListener('click', handleDeactivateStudent);
         }
@@ -6550,9 +6880,190 @@
           saveUrl(val || DEFAULT_GOOGLE_SCRIPT_URL);
           elSettingsBackdrop.classList.remove('open');
           document.body.classList.remove('modal-open');
-          showToast('Saved Google Sheets URL. Refreshing data...', 'ok');
-          fetchStudentData(false);
+          showToast('Saved Google Sheets URL.', 'ok');
+          if (getTeacherKey()) {
+            fetchStudentData(false);
+          }
         });
+
+        // Teacher Login Gate Events
+        if (elToggleTeacherKeyVisBtn && elTeacherKeyInput) {
+          elToggleTeacherKeyVisBtn.addEventListener('click', function () {
+            var isPassword = elTeacherKeyInput.type === 'password';
+            elTeacherKeyInput.type = isPassword ? 'text' : 'password';
+            elToggleTeacherKeyVisBtn.textContent = isPassword ? 'Hide' : 'Show';
+          });
+        }
+
+        if (elTeacherGateOpenSettingsBtn) {
+          elTeacherGateOpenSettingsBtn.addEventListener('click', function () {
+            elUrlInput.value = getSavedUrl();
+            elSettingsBackdrop.classList.add('open');
+            elUrlInput.focus();
+          });
+        }
+
+        function getEmbeddedCurriculumSeed() {
+          var elSeed = document.getElementById('curriculumSeedData');
+          if (!elSeed) return [];
+          try {
+            var parsed = JSON.parse(elSeed.textContent || '[]');
+            return Array.isArray(parsed) ? parsed : [];
+          } catch (e) {
+            return [];
+          }
+        }
+
+        function updateCurriculumStatusUI(statusObj) {
+          if (!elCurriculumSyncStatusBadge) return;
+          var seededCount = statusObj && typeof statusObj.seededCount === 'number' ? statusObj.seededCount : 0;
+          var totalChapters = statusObj && typeof statusObj.totalChapters === 'number' ? statusObj.totalChapters : 15;
+          if (seededCount >= totalChapters) {
+            elCurriculumSyncStatusBadge.textContent = seededCount + ' / ' + totalChapters + ' Chapters Synced';
+            elCurriculumSyncStatusBadge.className = 'tone-jade';
+          } else if (seededCount > 0) {
+            elCurriculumSyncStatusBadge.textContent = seededCount + ' / ' + totalChapters + ' Chapters Synced';
+            elCurriculumSyncStatusBadge.className = 'tone-amber';
+          } else {
+            elCurriculumSyncStatusBadge.textContent = '0 / ' + totalChapters + ' Not Synced Yet';
+            elCurriculumSyncStatusBadge.className = 'tone-crimson';
+          }
+        }
+
+        function handleSyncCurriculumToServer() {
+          var endpoint = getSavedUrl();
+          if (!endpoint) {
+            showToast('Please configure your Google Apps Script Web App URL first.', 'error');
+            return;
+          }
+          if (!getTeacherKey()) {
+            handleTeacherUnauthorized('Enter your TEACHER_KEY to sync curriculum to Google Sheets.');
+            return;
+          }
+
+          var seedChapters = getEmbeddedCurriculumSeed();
+          if (!seedChapters.length) {
+            showToast('No curriculum definitions found to upload.', 'error');
+            return;
+          }
+
+          if (elSyncCurriculumBtn) elSyncCurriculumBtn.disabled = true;
+          if (elSyncCurriculumPanelBtn) elSyncCurriculumPanelBtn.disabled = true;
+          if (elSyncCurriculumBtnLabel) elSyncCurriculumBtnLabel.textContent = 'Syncing Curriculum...';
+          if (elSyncCurriculumPanelBtnLabel) elSyncCurriculumPanelBtnLabel.textContent = 'Syncing Curriculum...';
+
+          postTeacherAction(endpoint, {
+            action: 'seedCurriculum',
+            chapters: seedChapters
+          })
+            .then(function (resp) {
+              var count =
+                resp && typeof resp.seededCount === 'number'
+                  ? resp.seededCount
+                  : seedChapters.length;
+              if (resp && resp.curriculumStatus) {
+                updateCurriculumStatusUI(resp.curriculumStatus);
+              } else {
+                updateCurriculumStatusUI({ seededCount: count, totalChapters: seedChapters.length });
+              }
+              if (elCurriculumSyncStatusMeta) {
+                elCurriculumSyncStatusMeta.textContent =
+                  'Last synced ' +
+                  count +
+                  ' chapters to Google Sheets ("Curriculum" tab) at ' +
+                  new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) +
+                  '.';
+              }
+              showToast('Synced ' + count + ' curriculum chapters to Google Sheets.', 'ok');
+            })
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
+              showToast(
+                'Failed to sync curriculum: ' + (err && err.message ? err.message : 'Network error'),
+                'error'
+              );
+            })
+            .finally(function () {
+              if (elSyncCurriculumBtn) elSyncCurriculumBtn.disabled = false;
+              if (elSyncCurriculumPanelBtn) elSyncCurriculumPanelBtn.disabled = false;
+              if (elSyncCurriculumBtnLabel) elSyncCurriculumBtnLabel.textContent = 'Sync Curriculum to Server';
+              if (elSyncCurriculumPanelBtnLabel) elSyncCurriculumPanelBtnLabel.textContent = 'Sync Curriculum to Server';
+            });
+        }
+
+        if (elSyncCurriculumBtn) {
+          elSyncCurriculumBtn.addEventListener('click', handleSyncCurriculumToServer);
+        }
+        if (elSyncCurriculumPanelBtn) {
+          elSyncCurriculumPanelBtn.addEventListener('click', handleSyncCurriculumToServer);
+        }
+
+        if (elTeacherLogoutBtn) {
+          elTeacherLogoutBtn.addEventListener('click', function () {
+            closeMobileSidebar();
+            handleTeacherUnauthorized('Dashboard locked. Enter your TEACHER_KEY to continue.');
+          });
+        }
+
+        if (elTeacherLoginForm) {
+          elTeacherLoginForm.addEventListener('submit', function (e) {
+            e.preventDefault();
+            var enteredKey = (elTeacherKeyInput.value || '').trim();
+            elTeacherLoginError.textContent = '';
+            elTeacherLoginError.classList.remove('visible');
+
+            if (!enteredKey) {
+              elTeacherLoginError.textContent = 'Please enter your TEACHER_KEY.';
+              elTeacherLoginError.classList.add('visible');
+              elTeacherKeyInput.focus();
+              return;
+            }
+
+            var endpoint = getSavedUrl();
+            if (!endpoint) {
+              elTeacherLoginError.textContent = 'Please configure your Google Apps Script Web App URL first.';
+              elTeacherLoginError.classList.add('visible');
+              return;
+            }
+
+            elTeacherLoginSubmitBtn.disabled = true;
+            elTeacherLoginSubmitLabel.textContent = 'Verifying...';
+
+            var sep = endpoint.indexOf('?') >= 0 ? '&' : '?';
+            var verifyUrl = endpoint + sep + 'action=verifyTeacher&teacherKey=' + encodeURIComponent(enteredKey);
+
+            fetch(verifyUrl, { method: 'GET', cache: 'no-store' })
+              .then(function (res) {
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                return res.json();
+              })
+              .then(function (data) {
+                if (data && data.ok === true && data.authorized === true) {
+                  state.teacherSessionVerified = true;
+                  setTeacherKey(enteredKey);
+                  closeTeacherLoginGate();
+                  fetchStudentData(false);
+                  loadTeacherBroadcast();
+                } else {
+                  state.teacherSessionVerified = false;
+                  clearTeacherKey();
+                  elTeacherLoginError.textContent =
+                    (data && data.error) || 'Invalid TEACHER_KEY. Please check Code.gs and try again.';
+                  elTeacherLoginError.classList.add('visible');
+                  elTeacherKeyInput.focus();
+                }
+              })
+              .catch(function () {
+                elTeacherLoginError.textContent =
+                  'Could not reach Google Apps Script to verify your TEACHER_KEY. Check the Web App URL and deployment permissions.';
+                elTeacherLoginError.classList.add('visible');
+              })
+              .finally(function () {
+                elTeacherLoginSubmitBtn.disabled = false;
+                elTeacherLoginSubmitLabel.textContent = 'Unlock Teacher Dashboard';
+              });
+          });
+        }
 
         document.addEventListener('keydown', function (e) {
           if (e.key === 'Escape') {
@@ -6731,16 +7242,12 @@
             return;
           }
 
-          fetch(endpoint, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify(payload)
-          })
+          postTeacherAction(endpoint, payload)
             .then(function () {
               finalize(true);
             })
-            .catch(function () {
+            .catch(function (err) {
+              if (err && err.message === 'Unauthorized') return;
               finalize(false);
             });
         }
@@ -6761,8 +7268,13 @@
         // Initial Bootstrap
         initTheme();
         loadLocalPortalSettings();
-        fetchStudentData(false);
-        loadTeacherBroadcast();
+        if (getTeacherKey()) {
+          openTeacherLoginGate('');
+          fetchStudentData(false);
+          loadTeacherBroadcast();
+        } else {
+          openTeacherLoginGate('');
+        }
       })();
     </script>
   </body>

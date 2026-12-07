@@ -19,6 +19,7 @@ import {
   AnalyticsResultLogEntry,
   AnalyticsWrongLogEntry,
   BroadcastStyle,
+  ChapterData,
   ChapterExamResult,
   FinalExamResult,
   SheetsSyncPayload,
@@ -34,7 +35,9 @@ import {
   parseBoundDeviceIds,
   parseUnlockedAccess,
   serializeBoundDeviceIds,
+  signLocalRegistryRecord,
   validateStudentRegistration,
+  verifyLocalRegistryRecord,
 } from '../utils/accessControl';
 
 export { GOOGLE_SCRIPT_WEB_APP_URL };
@@ -68,6 +71,8 @@ export interface EnrichedSheetsSyncPayload extends SheetsSyncPayload {
   chaptersBreakdown: string;
   hskMockResults: string;
   hskPatternStats: string;
+  deviceId?: string;
+  device?: string;
 }
 
 export interface SyncResult {
@@ -120,14 +125,21 @@ export const DEVICE_LOCKED_WARNING =
   `This access code has reached the maximum limit of ${MAX_BOUND_DEVICES} bound devices. Please contact your instructor to reset your device bindings if you switched devices.`;
 export const DEVICE_LOCKED_WARNING_AR = DEVICE_LOCKED_WARNING;
 
+export const ACCOUNT_BANNED_WARNING =
+  'This student account is currently suspended or deactivated. Please contact your instructor.';
+
 export type StudentVerificationResult =
   | { status: 'ok'; student: Student }
   | { status: 'device_locked'; message: string }
+  | { status: 'banned'; message: string }
   | { status: 'not_found' };
 
 export interface StudentSheetSessionState {
   unlockedAccess: UnlockedAccess;
   boundDeviceId: string;
+  status?: string;
+  banned?: boolean;
+  deviceLocked?: boolean;
 }
 
 export interface PortalSettings {
@@ -216,6 +228,8 @@ function saveStudentToLocalRegistry(student: Student): void {
     const list: Array<Record<string, unknown>> = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
     const safeList = Array.isArray(list) ? list : [];
     const compactCode = normalizeCodeCompact(student.code);
+    const normalizedAccess = parseUnlockedAccess(student.unlockedAccess);
+    const normalizedBound = serializeBoundDeviceIds(parseBoundDeviceIds(student.boundDeviceId));
     const nextRecord = {
       studentId: student.id,
       studentName: student.name,
@@ -228,8 +242,14 @@ function saveStudentToLocalRegistry(student: Student): void {
       overallProgressPercent: 0,
       lastActive: new Date().toISOString(),
       chaptersBreakdown: [],
-      unlockedAccess: parseUnlockedAccess(student.unlockedAccess),
-      boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(student.boundDeviceId)),
+      unlockedAccess: normalizedAccess,
+      boundDeviceId: normalizedBound,
+      accessSig: signLocalRegistryRecord({
+        studentId: student.id,
+        studentCode: student.code,
+        unlockedAccess: normalizedAccess,
+        boundDeviceId: normalizedBound,
+      }),
     };
     const existingIdx = safeList.findIndex(
       (item) =>
@@ -299,12 +319,16 @@ export async function registerStudentSelfService(
     };
   }
 
-  // Pre-check Google Sheets (GET) for both portalSettings and existing duplicate codes
+  // Pre-check Google Sheets using public non-PII endpoints (`getPortalSettings` and `checkCodeAvailable`)
   if (endpoint) {
+    const separator = endpoint.includes('?') ? '&' : '?';
     try {
-      const response = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
-      if (response.ok) {
-        const data: unknown = await response.json();
+      const settingsRes = await fetch(`${endpoint}${separator}action=getPortalSettings`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (settingsRes.ok) {
+        const data: unknown = await settingsRes.json();
         if (data && typeof data === 'object' && !Array.isArray(data)) {
           const payload = data as Record<string, unknown>;
           if (payload.portalSettings && typeof payload.portalSettings === 'object') {
@@ -322,32 +346,29 @@ export async function registerStudentSelfService(
             }
           }
         }
+      }
+    } catch {
+      // Continue to duplicate check and POST registration
+    }
 
-        const rows = Array.isArray(data)
-          ? data
-          : data &&
-              typeof data === 'object' &&
-              'students' in data &&
-              Array.isArray((data as { students?: unknown }).students)
-            ? (data as { students: unknown[] }).students
-            : data &&
-                typeof data === 'object' &&
-                'rows' in data &&
-                Array.isArray((data as { rows?: unknown }).rows)
-              ? (data as { rows: unknown[] }).rows
-              : [];
-
-        for (const rawRow of rows) {
-          if (!rawRow || typeof rawRow !== 'object') continue;
-          const row = rawRow as Record<string, unknown>;
-          const rowCode = normalizeCodeCompact(String(row.studentCode ?? row.code ?? ''));
-          const rowId = normalizeCodeCompact(String(row.studentId ?? row.id ?? ''));
-          if (rowCode === compactCode || rowId === compactCode) {
-            return {
-              status: 'duplicate',
-              message: 'Code already taken, please choose another.',
-            };
-          }
+    try {
+      const checkRes = await fetch(
+        `${endpoint}${separator}action=checkCodeAvailable&code=${encodeURIComponent(code)}`,
+        { method: 'GET', cache: 'no-store' }
+      );
+      if (checkRes.ok) {
+        const checkData: unknown = await checkRes.json();
+        if (
+          checkData &&
+          typeof checkData === 'object' &&
+          !Array.isArray(checkData) &&
+          (checkData as { ok?: unknown }).ok === true &&
+          (checkData as { available?: unknown }).available === false
+        ) {
+          return {
+            status: 'duplicate',
+            message: 'Code already taken, please choose another.',
+          };
         }
       }
     } catch {
@@ -495,7 +516,23 @@ function updateLocalStudentBoundDevice(studentId: string, studentCode: string, d
       if ((normId && itemId === normId) || (compactCode && itemCode === compactCode)) {
         const evaluation = evaluateDeviceBinding(item.boundDeviceId, cleanDeviceId);
         if (evaluation.allowed) {
+          const parsedAccess = parseUnlockedAccess(item.unlockedAccess);
+          const hadValidSig = verifyLocalRegistryRecord({
+            studentId: String(item.studentId ?? item.id ?? studentId),
+            studentCode: String(item.studentCode ?? item.code ?? studentCode),
+            unlockedAccess: parsedAccess,
+            boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId)),
+            accessSig: item.accessSig,
+          });
+          const safeAccess = hadValidSig ? parsedAccess : createDefaultFreeTrialAccess();
+          item.unlockedAccess = safeAccess;
           item.boundDeviceId = evaluation.nextBoundString;
+          item.accessSig = signLocalRegistryRecord({
+            studentId: String(item.studentId ?? item.id ?? studentId),
+            studentCode: String(item.studentCode ?? item.code ?? studentCode),
+            unlockedAccess: safeAccess,
+            boundDeviceId: evaluation.nextBoundString,
+          });
           changed = true;
         }
       }
@@ -557,6 +594,7 @@ function findLocallyRegisteredStudent(name: string, code: string): Student | nul
       code?: string;
       unlockedAccess?: unknown;
       boundDeviceId?: unknown;
+      accessSig?: unknown;
     }>;
 
     if (!Array.isArray(list)) return null;
@@ -572,12 +610,21 @@ function findLocallyRegisteredStudent(name: string, code: string): Student | nul
         normalizeCredential(sCode) === cleanedCode || normalizeCodeCompact(sCode) === compactCode;
 
       if (nameMatches && codeMatches) {
+        const parsedAccess = parseUnlockedAccess(item.unlockedAccess);
+        const normalizedBound = serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId));
+        const isIntegrityValid = verifyLocalRegistryRecord({
+          studentId: sId,
+          studentCode: sCode,
+          unlockedAccess: parsedAccess,
+          boundDeviceId: normalizedBound,
+          accessSig: item.accessSig,
+        });
         const matched: Student = {
           id: sId,
           name: sName,
           code: sCode,
-          unlockedAccess: parseUnlockedAccess(item.unlockedAccess),
-          boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId)),
+          unlockedAccess: isIntegrityValid ? parsedAccess : createDefaultFreeTrialAccess(),
+          boundDeviceId: normalizedBound,
         };
         registerDynamicStudentInMemory(matched);
         return matched;
@@ -606,16 +653,31 @@ function findLocalSessionOverride(
       code?: string;
       unlockedAccess?: unknown;
       boundDeviceId?: unknown;
+      accessSig?: unknown;
     }>;
     if (!Array.isArray(list)) return null;
 
     for (const item of list) {
-      const itemId = normalizeCredential(String(item.studentId ?? item.id ?? ''));
-      const itemCode = normalizeCodeCompact(String(item.studentCode ?? item.code ?? ''));
+      const sId = String(item.studentId ?? item.id ?? '').trim();
+      const sCode = String(item.studentCode ?? item.code ?? '').trim();
+      const itemId = normalizeCredential(sId);
+      const itemCode = normalizeCodeCompact(sCode);
       if ((normId && itemId === normId) || (compactCode && itemCode === compactCode)) {
+        const parsedAccess = parseUnlockedAccess(item.unlockedAccess);
+        const normalizedBound = serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId));
+        const isIntegrityValid = verifyLocalRegistryRecord({
+          studentId: sId,
+          studentCode: sCode,
+          unlockedAccess: parsedAccess,
+          boundDeviceId: normalizedBound,
+          accessSig: item.accessSig,
+        });
+        if (!isIntegrityValid) {
+          return null;
+        }
         return {
-          unlockedAccess: parseUnlockedAccess(item.unlockedAccess),
-          boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(item.boundDeviceId)),
+          unlockedAccess: parsedAccess,
+          boundDeviceId: normalizedBound,
         };
       }
     }
@@ -626,18 +688,17 @@ function findLocalSessionOverride(
 }
 
 /**
- * Dynamically verifies student credentials via Google Sheets (GET) with up to 2 bound devices:
- * - If this device is already in the student's bound list, grants login.
- * - If fewer than 2 devices are bound and this device is new, appends & binds it via `action: 'bindDevice'`.
- * - If 2 distinct devices are already bound and a 3rd device attempts login, blocks login with a clear warning.
+ * Verifies student credentials, `status === 'Active'`, and composite `deviceId` fingerprint
+ * directly in Code.gs (`action: 'login'`) before receiving `allowedChapters` / `unlockedAccess`.
  */
 export async function verifyStudentFromSheet(
   name: string,
   code: string
 ): Promise<StudentVerificationResult> {
-  const normalizedInputName = normalizeCredential(name);
-  const normalizedInputCode = normalizeCredential(code);
-  const compactInputCode = normalizeCodeCompact(code);
+  const cleanedName = name.trim().replace(/\s+/g, ' ');
+  const cleanedCode = code.trim();
+  const normalizedInputName = normalizeCredential(cleanedName);
+  const normalizedInputCode = normalizeCredential(cleanedCode);
   if (!normalizedInputName || !normalizedInputCode) {
     return { status: 'not_found' };
   }
@@ -646,71 +707,92 @@ export async function verifyStudentFromSheet(
   const endpoint = getConfiguredSheetsUrl();
 
   if (endpoint) {
+    let responseData: Record<string, unknown> | null = null;
     try {
-      const response = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
-      if (response.ok) {
-        const data: unknown = await response.json();
-        const rows = Array.isArray(data)
-          ? data
-          : data &&
-              typeof data === 'object' &&
-              'students' in data &&
-              Array.isArray((data as { students?: unknown }).students)
-            ? (data as { students: unknown[] }).students
-            : data &&
-                typeof data === 'object' &&
-                'rows' in data &&
-                Array.isArray((data as { rows?: unknown }).rows)
-              ? (data as { rows: unknown[] }).rows
-              : [];
-
-        for (const rawRow of rows) {
-          if (!rawRow || typeof rawRow !== 'object') continue;
-          const row = rawRow as Record<string, unknown>;
-          const rowName = String(row.studentName ?? row.name ?? '')
-            .trim()
-            .replace(/\s+/g, ' ');
-          const rowCode = String(row.studentCode ?? row.code ?? '')
-            .trim()
-            .replace(/\s+/g, ' ');
-          const rowId = String(row.studentId ?? row.id ?? rowCode).trim();
-
-          const nameMatches =
-            normalizeCredential(rowName) === normalizedInputName ||
-            normalizeCredential(rowId) === normalizedInputName;
-          const codeMatches =
-            normalizeCredential(rowCode) === normalizedInputCode ||
-            normalizeCodeCompact(rowCode) === compactInputCode;
-
-          if (nameMatches && codeMatches) {
-            const bindingCheck = evaluateDeviceBinding(row.boundDeviceId, clientDeviceId);
-
-            if (!bindingCheck.allowed) {
-              return {
-                status: 'device_locked',
-                message: DEVICE_LOCKED_WARNING_AR,
-              };
-            }
-
-            const matched: Student = {
-              id: rowId || rowCode,
-              name: rowName || name.trim().replace(/\s+/g, ' '),
-              code: rowCode,
-              unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-              boundDeviceId: bindingCheck.nextBoundString,
-            };
-
-            if (bindingCheck.needsBind) {
-              void bindStudentDeviceInSheet(matched, clientDeviceId);
-            }
-
-            registerDynamicStudentInMemory(matched);
-            return { status: 'ok', student: matched };
-          }
+      const postRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'login',
+          name: cleanedName,
+          studentName: cleanedName,
+          code: cleanedCode,
+          studentCode: cleanedCode,
+          deviceId: clientDeviceId,
+        }),
+      });
+      if (postRes.ok) {
+        const json = (await postRes.json()) as unknown;
+        if (json && typeof json === 'object' && !Array.isArray(json)) {
+          responseData = json as Record<string, unknown>;
         }
       }
     } catch {
-      // On network failure, fall back to local verification below
+      // Fallback to GET ?action=login if POST redirect encounters CORS issue
+      try {
+        const separator = endpoint.includes('?') ? '&' : '?';
+        const getUrl =
+          `${endpoint}${separator}action=login` +
+          `&name=${encodeURIComponent(cleanedName)}` +
+          `&code=${encodeURIComponent(cleanedCode)}` +
+          `&deviceId=${encodeURIComponent(clientDeviceId)}`;
+        const getRes = await fetch(getUrl, { method: 'GET', cache: 'no-store' });
+        if (getRes.ok) {
+          const json = (await getRes.json()) as unknown;
+          if (json && typeof json === 'object' && !Array.isArray(json)) {
+            responseData = json as Record<string, unknown>;
+          }
+        }
+      } catch {
+        // Network offline — handled below via local fallback
+      }
+    }
+
+    if (responseData) {
+      if (responseData.ok === true && responseData.student && typeof responseData.student === 'object') {
+        const s = responseData.student as Record<string, unknown>;
+        const rawAccess =
+          s.unlockedAccess ??
+          (Array.isArray(s.allowedChapters) ? { chapters: s.allowedChapters } : undefined);
+        const boundStr = serializeBoundDeviceIds(
+          parseBoundDeviceIds(s.boundDeviceId ?? s.boundDevices ?? clientDeviceId)
+        );
+        const matched: Student = {
+          id: String(s.studentId ?? s.studentCode ?? cleanedCode).trim(),
+          name: String(s.studentName ?? cleanedName).trim().replace(/\s+/g, ' '),
+          code: String(s.studentCode ?? cleanedCode).trim(),
+          status: typeof s.status === 'string' ? s.status : 'Active',
+          unlockedAccess: parseUnlockedAccess(rawAccess),
+          boundDeviceId: boundStr || clientDeviceId,
+        };
+        saveStudentToLocalRegistry(matched);
+        registerDynamicStudentInMemory(matched);
+        return { status: 'ok', student: matched };
+      }
+
+      if (responseData.banned === true) {
+        return {
+          status: 'banned',
+          message:
+            typeof responseData.error === 'string' && responseData.error.trim()
+              ? responseData.error
+              : ACCOUNT_BANNED_WARNING,
+        };
+      }
+
+      if (responseData.deviceLocked === true) {
+        return {
+          status: 'device_locked',
+          message:
+            typeof responseData.error === 'string' && responseData.error.trim()
+              ? responseData.error
+              : DEVICE_LOCKED_WARNING_AR,
+        };
+      }
+
+      if (responseData.notFound === true || responseData.ok === false) {
+        return { status: 'not_found' };
+      }
     }
   }
 
@@ -749,53 +831,79 @@ export async function verifyStudentFromSheet(
 }
 
 /**
- * Fetches the latest student access permissions (`unlockedAccess`) and device lock (`boundDeviceId`) from Google Sheets.
+ * Fetches only the signed-in student's own session permissions (`unlockedAccess`), status,
+ * and device binding (`boundDeviceId`) from Google Sheets via `action: 'getStudentSession'`.
  */
 export async function fetchStudentSessionFromSheet(
   student: Pick<Student, 'id' | 'code'>
 ): Promise<StudentSheetSessionState | null> {
-  const normId = normalizeCredential(student.id);
-  const compactCode = normalizeCodeCompact(student.code);
+  const clientDeviceId = getOrCreateClientDeviceId();
   const endpoint = getConfiguredSheetsUrl();
 
   if (endpoint) {
+    let responseData: Record<string, unknown> | null = null;
     try {
-      const response = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
-      if (response.ok) {
-        const data: unknown = await response.json();
-        const rows = Array.isArray(data)
-          ? data
-          : data &&
-              typeof data === 'object' &&
-              'students' in data &&
-              Array.isArray((data as { students?: unknown }).students)
-            ? (data as { students: unknown[] }).students
-            : data &&
-                typeof data === 'object' &&
-                'rows' in data &&
-                Array.isArray((data as { rows?: unknown }).rows)
-              ? (data as { rows: unknown[] }).rows
-              : [];
-
-        for (const rawRow of rows) {
-          if (!rawRow || typeof rawRow !== 'object') continue;
-          const row = rawRow as Record<string, unknown>;
-          const rowCode = String(row.studentCode ?? row.code ?? '').trim();
-          const rowId = String(row.studentId ?? row.id ?? rowCode).trim();
-
-          if (
-            (normId && normalizeCredential(rowId) === normId) ||
-            (compactCode && normalizeCodeCompact(rowCode) === compactCode)
-          ) {
-            return {
-              unlockedAccess: parseUnlockedAccess(row.unlockedAccess),
-              boundDeviceId: serializeBoundDeviceIds(parseBoundDeviceIds(row.boundDeviceId)),
-            };
-          }
+      const postRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'getStudentSession',
+          studentId: student.id,
+          studentCode: student.code,
+          code: student.code,
+          deviceId: clientDeviceId,
+        }),
+      });
+      if (postRes.ok) {
+        const json = (await postRes.json()) as unknown;
+        if (json && typeof json === 'object' && !Array.isArray(json)) {
+          responseData = json as Record<string, unknown>;
         }
       }
     } catch {
-      // Fall back to local cache when offline
+      try {
+        const separator = endpoint.includes('?') ? '&' : '?';
+        const getUrl =
+          `${endpoint}${separator}action=getStudentSession` +
+          `&studentCode=${encodeURIComponent(student.code)}` +
+          `&deviceId=${encodeURIComponent(clientDeviceId)}`;
+        const getRes = await fetch(getUrl, { method: 'GET', cache: 'no-store' });
+        if (getRes.ok) {
+          const json = (await getRes.json()) as unknown;
+          if (json && typeof json === 'object' && !Array.isArray(json)) {
+            responseData = json as Record<string, unknown>;
+          }
+        }
+      } catch {
+        // Fall back to local cache when offline
+      }
+    }
+
+    if (responseData) {
+      if (responseData.ok === true) {
+        const rawAccess =
+          responseData.unlockedAccess ??
+          (Array.isArray(responseData.allowedChapters)
+            ? { chapters: responseData.allowedChapters }
+            : undefined);
+        return {
+          unlockedAccess: parseUnlockedAccess(rawAccess),
+          boundDeviceId: serializeBoundDeviceIds(
+            parseBoundDeviceIds(responseData.boundDeviceId ?? responseData.boundDevices)
+          ),
+          status: typeof responseData.status === 'string' ? responseData.status : 'Active',
+        };
+      }
+
+      if (responseData.banned === true || responseData.deviceLocked === true) {
+        return {
+          unlockedAccess: { chapters: [], intlMocks: [], arabicMocks: [], patterns: [] },
+          boundDeviceId: '',
+          status: typeof responseData.status === 'string' ? responseData.status : 'Banned',
+          banned: responseData.banned === true,
+          deviceLocked: responseData.deviceLocked === true,
+        };
+      }
     }
   }
 
@@ -806,7 +914,7 @@ export async function fetchStudentAccessFromSheet(
   student: Pick<Student, 'id' | 'code'>
 ): Promise<UnlockedAccess | null> {
   const session = await fetchStudentSessionFromSheet(student);
-  return session ? session.unlockedAccess : null;
+  return session && !session.banned && !session.deviceLocked ? session.unlockedAccess : null;
 }
 
 function buildChaptersBreakdownFromStorage(studentId: string): ChapterBreakdownEntry[] {
@@ -1024,6 +1132,7 @@ export async function flushAnalyticsRetryQueue(): Promise<{
         mergedWrongs.push(...batch.wrongLog);
       }
 
+      const clientDeviceId = getOrCreateClientDeviceId();
       await fetch(endpoint, {
         method: 'POST',
         mode: 'no-cors',
@@ -1032,6 +1141,8 @@ export async function flushAnalyticsRetryQueue(): Promise<{
         },
         body: JSON.stringify({
           action: 'logAnalyticsBatch',
+          deviceId: clientDeviceId,
+          device: clientDeviceId,
           results: mergedResults,
           exams: mergedExams,
           wrongLog: mergedWrongs,
@@ -1073,22 +1184,29 @@ export async function logAnalyticsEvents(
     return { syncedRemotely: false, queuedOffline: true };
   }
 
+  const clientDeviceId = getOrCreateClientDeviceId();
   try {
     const body =
       results.length === 1 && exams.length === 0
         ? {
             action: 'logResult',
+            deviceId: clientDeviceId,
+            device: clientDeviceId,
             resultEntry: results[0],
             wrongEntries: wrongLog,
           }
         : exams.length === 1 && results.length === 0
           ? {
               action: 'logExam',
+              deviceId: clientDeviceId,
+              device: clientDeviceId,
               examEntry: exams[0],
               wrongEntries: wrongLog,
             }
           : {
               action: 'logAnalyticsBatch',
+              deviceId: clientDeviceId,
+              device: clientDeviceId,
               results,
               exams,
               wrongLog,
@@ -1115,8 +1233,11 @@ export async function syncStudentStatsToSheets(
   payload: SheetsSyncPayload & { chaptersBreakdown?: string | ChapterBreakdownEntry[] }
 ): Promise<SyncResult> {
   const timestamp = new Date().toISOString();
+  const clientDeviceId = getOrCreateClientDeviceId();
   const enrichedPayload: EnrichedSheetsSyncPayload = {
     ...payload,
+    deviceId: clientDeviceId,
+    device: clientDeviceId,
     chaptersBreakdown: resolveChaptersBreakdownJson(payload),
     hskMockResults: resolveChapterExamResultsJson(payload),
     hskPatternStats: resolveFinalExamResultsJson(payload),
@@ -1282,4 +1403,127 @@ export async function fetchTeacherBroadcast(): Promise<TeacherBroadcast | null> 
 
   return loadLocalTeacherBroadcast();
 }
+
+export type LessonFetchResult =
+  | { ok: true; chapter: ChapterData }
+  | {
+      ok: false;
+      error: string;
+      banned?: boolean;
+      deviceMismatch?: boolean;
+      locked?: boolean;
+      notSeeded?: boolean;
+      unauthorized?: boolean;
+    };
+
+/**
+ * Fetches a single chapter's vocabulary and sentence payload directly from Google Sheets ("Curriculum" tab)
+ * using `action: 'getLesson'`. Server verifies active student name, code, bound deviceId, and allowedChapters.
+ * Never persists curriculum payloads into localStorage or sessionStorage.
+ */
+export async function fetchLessonFromServer(
+  student: Student,
+  chapterId: number
+): Promise<LessonFetchResult> {
+  const endpoint = getConfiguredSheetsUrl();
+  if (!endpoint) {
+    return {
+      ok: false,
+      error: 'Google Sheets Web App URL is not configured.',
+    };
+  }
+
+  const clientDeviceId = getOrCreateClientDeviceId();
+  let responseData: Record<string, unknown> | null = null;
+
+  try {
+    const postRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'getLesson',
+        name: student.name,
+        studentName: student.name,
+        code: student.code,
+        studentCode: student.code,
+        deviceId: clientDeviceId,
+        chapter: chapterId,
+      }),
+    });
+    if (postRes.ok) {
+      const json = (await postRes.json()) as unknown;
+      if (json && typeof json === 'object' && !Array.isArray(json)) {
+        responseData = json as Record<string, unknown>;
+      }
+    }
+  } catch {
+    // Fallback to GET ?action=getLesson if POST redirect encounters CORS issue
+    try {
+      const separator = endpoint.includes('?') ? '&' : '?';
+      const getUrl =
+        `${endpoint}${separator}action=getLesson` +
+        `&name=${encodeURIComponent(student.name)}` +
+        `&code=${encodeURIComponent(student.code)}` +
+        `&deviceId=${encodeURIComponent(clientDeviceId)}` +
+        `&chapter=${encodeURIComponent(String(chapterId))}`;
+      const getRes = await fetch(getUrl, { method: 'GET', cache: 'no-store' });
+      if (getRes.ok) {
+        const json = (await getRes.json()) as unknown;
+        if (json && typeof json === 'object' && !Array.isArray(json)) {
+          responseData = json as Record<string, unknown>;
+        }
+      }
+    } catch {
+      return {
+        ok: false,
+        error: 'Network error while fetching lesson content from the server.',
+      };
+    }
+  }
+
+  if (!responseData) {
+    return {
+      ok: false,
+      error: 'Unable to retrieve lesson payload from the server.',
+    };
+  }
+
+  if (responseData.ok === true && responseData.lesson && typeof responseData.lesson === 'object') {
+    const raw = responseData.lesson as Record<string, unknown>;
+    const vocab = Array.isArray(raw.vocab) ? (raw.vocab as ChapterData['vocab']) : [];
+    const sentences = Array.isArray(raw.sentences)
+      ? (raw.sentences as ChapterData['sentences'])
+      : [];
+    const resolvedId =
+      typeof raw.id === 'number' && Number.isFinite(raw.id) ? raw.id : chapterId;
+
+    return {
+      ok: true,
+      chapter: {
+        id: resolvedId,
+        chineseNumeral: typeof raw.chineseNumeral === 'string' ? raw.chineseNumeral : '',
+        titleAr: typeof raw.titleAr === 'string' ? raw.titleAr : `Chapter ${resolvedId}`,
+        subtitleAr: typeof raw.subtitleAr === 'string' ? raw.subtitleAr : '',
+        vocabCount: vocab.length,
+        sentenceCount: sentences.length,
+        vocab,
+        sentences,
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    error:
+      typeof responseData.error === 'string' && responseData.error.trim()
+        ? responseData.error
+        : 'Unable to load this chapter.',
+    banned: responseData.banned === true,
+    deviceMismatch: responseData.deviceMismatch === true,
+    locked: responseData.locked === true,
+    notSeeded: responseData.notSeeded === true,
+    unauthorized: responseData.unauthorized === true,
+  };
+}
+
 

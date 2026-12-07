@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AnalyticsView } from './components/AnalyticsView';
 import { ChapterExamView } from './components/ChapterExamView';
 import { ChapterHubView } from './components/ChapterHubView';
@@ -26,9 +26,9 @@ import {
 import { isChapterUnlocked } from './utils/accessControl';
 
 function MainShell() {
-  const { currentStudent, unlockedAccess } = useApp();
+  const { currentStudent, unlockedAccess, chapters, ensureChapterLoaded } = useApp();
   const [view, setView] = useState<AppView>('home');
-  const [activeChapter, setActiveChapter] = useState<ChapterData | null>(null);
+  const [activeChapterId, setActiveChapterId] = useState<number | null>(null);
   const [quizMode, setQuizMode] = useState<QuizMode>('practice');
   const [sessionSource, setSessionSource] = useState<DrillSessionSource | null>(null);
   const [sessionReturnView, setSessionReturnView] = useState<AppView>('home');
@@ -41,6 +41,21 @@ function MainShell() {
     modelId: FinalExamModelId;
     chapterIds: number[];
   } | null>(null);
+
+  const activeChapter = useMemo(
+    () => (activeChapterId !== null ? chapters.find((c) => c.id === activeChapterId) ?? null : null),
+    [activeChapterId, chapters]
+  );
+
+  // Clear active navigation state immediately upon sign-out
+  useEffect(() => {
+    if (!currentStudent) {
+      setActiveChapterId(null);
+      setSessionSource(null);
+      setActiveFinalExam(null);
+      setView('home');
+    }
+  }, [currentStudent]);
 
   if (!currentStudent) {
     return <LoginGate />;
@@ -63,13 +78,15 @@ function MainShell() {
 
   const handleSelectChapter = (chapter: ChapterData) => {
     if (!isChapterUnlocked(unlockedAccess, chapter.id)) return;
-    setActiveChapter(chapter);
+    setActiveChapterId(chapter.id);
     setView('chapter-hub');
+    void ensureChapterLoaded(chapter.id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleStartChapterDrill = (drillKey: SessionDrillKey) => {
     if (!activeChapter) return;
+    void ensureChapterLoaded(activeChapter.id);
     setSessionSource({
       kind: 'chapter',
       chapter: activeChapter,
@@ -83,6 +100,7 @@ function MainShell() {
 
   const handleStartChapterExam = () => {
     if (!activeChapter) return;
+    void ensureChapterLoaded(activeChapter.id);
     setView('chapter-exam');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };

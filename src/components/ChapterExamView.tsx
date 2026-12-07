@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { generateChapterExam } from '../utils/chapterExamGenerator';
 import { stopChineseSpeech } from '../utils/speech';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import {
   WrongQuestionSummaryItem,
   WrongQuestionsSummaryModal,
@@ -44,7 +45,21 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
-  const { showPinyin, recordChapterExamResult, recordCompletedSession } = useApp();
+  const {
+    showPinyin,
+    recordChapterExamResult,
+    recordCompletedSession,
+    curriculumLoadError,
+    ensureChapterLoaded,
+  } = useApp();
+
+  const needsHydration = chapter.vocab.length === 0 && chapter.sentences.length === 0;
+
+  useEffect(() => {
+    if (needsHydration) {
+      void ensureChapterLoaded(chapter.id);
+    }
+  }, [needsHydration, chapter.id, ensureChapterLoaded]);
 
   const [examSeed, setExamSeed] = useState(0);
   const [retryQuestionIds, setRetryQuestionIds] = useState<string[] | null>(null);
@@ -212,9 +227,9 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
     ]
   );
 
-  // 45-minute countdown timer
+  // 45-minute countdown timer (waits until chapter content is hydrated)
   useEffect(() => {
-    if (isSubmitted) return;
+    if (isSubmitted || needsHydration) return;
 
     const timer = window.setInterval(() => {
       setRemainingSeconds((prev) => {
@@ -230,7 +245,7 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isSubmitted, submitExam, examSeed]);
+  }, [isSubmitted, needsHydration, submitExam, examSeed]);
 
   const handleSelectOption = (questionId: string, optionId: string) => {
     if (isSubmitted) return;
@@ -301,6 +316,21 @@ export function ChapterExamView({ chapter, onExit }: ChapterExamViewProps) {
     setSyncMessage('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (needsHydration) {
+    return (
+      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-10">
+        <CurriculumLoadingState
+          title={`Preparing Chapter ${chapter.id} Exam...`}
+          subtitle="Loading exam questions and vocabulary into session memory."
+          error={curriculumLoadError}
+          onRetry={() => void ensureChapterLoaded(chapter.id)}
+          onBack={onExit}
+          backLabel="Back to Chapter Hub"
+        />
+      </section>
+    );
+  }
 
   /* ===================== GRADED RESULTS & EXPLANATIONS VIEW ===================== */
   if (isSubmitted && finalResult) {

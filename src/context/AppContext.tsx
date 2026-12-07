@@ -4,6 +4,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { ALL_DRILL_TYPES, CHAPTERS_DATA, DRILL_METADATA } from '../data/chaptersData';
@@ -11,6 +12,7 @@ import { authenticateStudent } from '../data/students';
 import { useActiveStudyTimer } from '../hooks/useActiveStudyTimer';
 import {
   bindStudentDeviceInSheet,
+  fetchLessonFromServer,
   fetchStudentSessionFromSheet,
   flushAnalyticsRetryQueue,
   logAnalyticsEvents,
@@ -21,6 +23,7 @@ import {
   AnalyticsExamLogEntry,
   AnalyticsResultLogEntry,
   AnalyticsWrongLogEntry,
+  ChapterData,
   ChapterExamResult,
   ChapterStatEntry,
   DrillStatEntry,
@@ -39,7 +42,10 @@ import { STORAGE_KEYS as APP_STORAGE_KEYS } from '../config/appConfig';
 import {
   evaluateDeviceBinding,
   getOrCreateClientDeviceId,
+  isChapterUnlocked,
   parseUnlockedAccess,
+  sealStudentSession,
+  unsealStudentSession,
 } from '../utils/accessControl';
 
 type ThemeMode = 'light' | 'dark';
@@ -51,6 +57,29 @@ const STORAGE_KEYS = {
   PROGRESS_PREFIX: APP_STORAGE_KEYS.PROGRESS_PREFIX,
   BOOKMARKS_PREFIX: APP_STORAGE_KEYS.BOOKMARKS_PREFIX,
 };
+
+function readVerifiedSessionFromStorage(): Student | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEYS.SESSION);
+    if (!saved) return null;
+    const verified = unsealStudentSession(saved);
+    if (!verified) {
+      localStorage.removeItem(STORAGE_KEYS.SESSION);
+      return null;
+    }
+    return verified;
+  } catch {
+    return null;
+  }
+}
+
+function writeVerifiedSessionToStorage(student: Student): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.SESSION, sealStudentSession(student));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function makeStudyBookmarkKey(itemType: StudyBookmarkItemType, itemId: string): string {
   return `${itemType}:${itemId}`;
@@ -328,9 +357,16 @@ function calculateStudyStreak(studyDates: string[]): number {
   return streak;
 }
 
-function computeChapterCompletion(chapterId: number, stats: ChapterStatEntry | undefined): number {
-  const chapter = CHAPTERS_DATA.find((c) => c.id === chapterId);
-  if (!chapter || (chapter.vocab.length === 0 && chapter.sentences.length === 0)) {
+function computeChapterCompletion(
+  chapterId: number,
+  stats: ChapterStatEntry | undefined,
+  chaptersList: ChapterData[] = CHAPTERS_DATA
+): number {
+  const chapter = chaptersList.find((c) => c.id === chapterId);
+  if (!chapter) return 0;
+  const vocabTotal = chapter.vocabCount ?? chapter.vocab.length;
+  const sentenceTotal = chapter.sentenceCount ?? chapter.sentences.length;
+  if (vocabTotal === 0 && sentenceTotal === 0) {
     return 0;
   }
 
@@ -342,9 +378,9 @@ function computeChapterCompletion(chapterId: number, stats: ChapterStatEntry | u
       dt === 'fill-in-blank' ||
       dt === 'true-false'
     ) {
-      return chapter.sentences.length > 0;
+      return sentenceTotal > 0;
     }
-    return chapter.vocab.length > 0;
+    return vocabTotal > 0;
   });
 
   if (availableDrills.length === 0 || !stats) return 0;
@@ -352,11 +388,14 @@ function computeChapterCompletion(chapterId: number, stats: ChapterStatEntry | u
   return Math.min(100, Math.round((completedCount / availableDrills.length) * 100));
 }
 
-function computeOverallProgress(progress: StudentProgress): number {
-  const sumPercent = CHAPTERS_DATA.reduce((acc, chapter) => {
-    return acc + computeChapterCompletion(chapter.id, progress.chapterStats[chapter.id]);
+function computeOverallProgress(
+  progress: StudentProgress,
+  chaptersList: ChapterData[] = CHAPTERS_DATA
+): number {
+  const sumPercent = chaptersList.reduce((acc, chapter) => {
+    return acc + computeChapterCompletion(chapter.id, progress.chapterStats[chapter.id], chaptersList);
   }, 0);
-  return Math.round(sumPercent / CHAPTERS_DATA.length);
+  return Math.round(sumPercent / chaptersList.length);
 }
 
 interface ComputedAnalytics {
@@ -389,6 +428,14 @@ interface AppContextValue {
   togglePinyin: () => void;
   currentStudent: Student | null;
   unlockedAccess: UnlockedAccess;
+  chapters: ChapterData[];
+  hydratedChapterIds: number[];
+  loadingChapterIds: number[];
+  isHydratingChapters: boolean;
+  curriculumLoadError: string | null;
+  ensureChapterLoaded: (chapterId: number) => Promise<ChapterData | null>;
+  ensureChaptersLoaded: (chapterIds: number[]) => Promise<ChapterData[]>;
+  ensureUnlockedChaptersLoaded: () => Promise<ChapterData[]>;
   refreshStudentAccess: () => Promise<UnlockedAccess | null>;
   login: (nameOrId: string, code: string, verifiedStudent?: Student) => boolean;
   logout: () => void;
@@ -453,43 +500,36 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   });
 
-  const [currentStudent, setCurrentStudent] = useState<Student | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SESSION);
-      if (!saved) return null;
-      const parsed = JSON.parse(saved) as Student;
-      return {
-        ...parsed,
-        unlockedAccess: parseUnlockedAccess(parsed.unlockedAccess),
-      };
-    } catch {
-      return null;
-    }
-  });
+  const [currentStudent, setCurrentStudent] = useState<Student | null>(() =>
+    readVerifiedSessionFromStorage()
+  );
 
   const [progress, setProgress] = useState<StudentProgress | null>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SESSION);
-      if (!saved) return null;
-      const student = JSON.parse(saved) as Student;
-      return loadStudentProgress(student.id);
-    } catch {
-      return null;
-    }
+    const verified = readVerifiedSessionFromStorage();
+    return verified ? loadStudentProgress(verified.id) : null;
   });
 
   const [lastSyncResult, setLastSyncResult] = useState<SyncResult | null>(null);
 
   const [studyVault, setStudyVault] = useState<Record<string, StudentStudyBookmark>>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEYS.SESSION);
-      if (!saved) return {};
-      const student = JSON.parse(saved) as Student;
-      return loadStudentBookmarks(student.id);
-    } catch {
-      return {};
-    }
+    const verified = readVerifiedSessionFromStorage();
+    return verified ? loadStudentBookmarks(verified.id) : {};
   });
+
+  // React-memory-only chapter hydration store (never persisted to localStorage or sessionStorage)
+  const [hydratedChapters, setHydratedChapters] = useState<Record<number, ChapterData>>({});
+  const [loadingChapterIds, setLoadingChapterIds] = useState<number[]>([]);
+  const [curriculumLoadError, setCurriculumLoadError] = useState<string | null>(null);
+  const hydratedChaptersRef = useRef<Record<number, ChapterData>>({});
+  const inFlightLessonRequestsRef = useRef<Map<number, Promise<ChapterData | null>>>(new Map());
+
+  const clearCurriculumMemory = useCallback(() => {
+    hydratedChaptersRef.current = {};
+    inFlightLessonRequestsRef.current.clear();
+    setHydratedChapters({});
+    setLoadingChapterIds([]);
+    setCurriculumLoadError(null);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -561,7 +601,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     const clientDeviceId = getOrCreateClientDeviceId();
     const bindingCheck = evaluateDeviceBinding(latestSession.boundDeviceId, clientDeviceId);
-    if (!bindingCheck.allowed) {
+    if (latestSession.banned || latestSession.deviceLocked || !bindingCheck.allowed) {
       setCurrentStudent(null);
       setProgress(null);
       try {
@@ -588,11 +628,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         unlockedAccess: latestAccess,
         boundDeviceId: nextBound,
       };
-      try {
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(updatedStudent));
-      } catch {
-        // Ignore storage errors
-      }
+      writeVerifiedSessionToStorage(updatedStudent);
       return updatedStudent;
     });
 
@@ -609,7 +645,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!active || !latestSession) return;
 
       const bindingCheck = evaluateDeviceBinding(latestSession.boundDeviceId, clientDeviceId);
-      if (!bindingCheck.allowed) {
+      if (latestSession.banned || latestSession.deviceLocked || !bindingCheck.allowed) {
         setCurrentStudent(null);
         setProgress(null);
         try {
@@ -637,11 +673,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           unlockedAccess: latestAccess,
           boundDeviceId: nextBound,
         };
-        try {
-          localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(updatedStudent));
-        } catch {
-          // Ignore storage errors
-        }
+        writeVerifiedSessionToStorage(updatedStudent);
         return updatedStudent;
       });
     });
@@ -650,6 +682,64 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       active = false;
     };
   }, [currentStudent?.id, currentStudent?.code]);
+
+  // Enforce fingerprint-bound session integrity against DevTools localStorage tampering
+  useEffect(() => {
+    if (!currentStudent) return;
+
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== STORAGE_KEYS.SESSION) return;
+      if (!event.newValue) {
+        setCurrentStudent(null);
+        setProgress(null);
+        setStudyVault({});
+        return;
+      }
+      const verified = unsealStudentSession(event.newValue);
+      if (!verified) {
+        try {
+          localStorage.removeItem(STORAGE_KEYS.SESSION);
+        } catch {
+          // Ignore storage errors
+        }
+        setCurrentStudent(null);
+        setProgress(null);
+        setStudyVault({});
+      } else {
+        setCurrentStudent(verified);
+        if (verified.id !== currentStudent.id) {
+          setProgress(loadStudentProgress(verified.id));
+          setStudyVault(loadStudentBookmarks(verified.id));
+        }
+      }
+    };
+
+    const handleVisibilityOrFocusCheck = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
+        if (!raw) return;
+        const verified = unsealStudentSession(raw);
+        if (!verified) {
+          localStorage.removeItem(STORAGE_KEYS.SESSION);
+          setCurrentStudent(null);
+          setProgress(null);
+          setStudyVault({});
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('focus', handleVisibilityOrFocusCheck);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocusCheck);
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('focus', handleVisibilityOrFocusCheck);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocusCheck);
+    };
+  }, [currentStudent]);
 
   const unlockedAccess = useMemo<UnlockedAccess>(
     () => parseUnlockedAccess(currentStudent?.unlockedAccess),
@@ -661,9 +751,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const matched = verifiedStudent ?? authenticateStudent(nameOrId, code);
       if (!matched) return false;
 
+      const clientDeviceId = getOrCreateClientDeviceId();
+      const bindingCheck = evaluateDeviceBinding(matched.boundDeviceId, clientDeviceId);
+      if (!bindingCheck.allowed) return false;
+
+      const parsedAccess = parseUnlockedAccess(matched.unlockedAccess);
       const normalizedStudent: Student = {
         ...matched,
-        unlockedAccess: parseUnlockedAccess(matched.unlockedAccess),
+        unlockedAccess: {
+          ...parsedAccess,
+          chapters: Object.freeze([...parsedAccess.chapters]) as number[],
+        },
+        boundDeviceId: bindingCheck.nextBoundString || clientDeviceId,
       };
 
       setCurrentStudent(normalizedStudent);
@@ -676,15 +775,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       saveStudentProgress(loaded);
       setProgress(loaded);
       setStudyVault(loadStudentBookmarks(normalizedStudent.id));
+      clearCurriculumMemory();
 
-      try {
-        localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(normalizedStudent));
-      } catch {
-        // Ignore storage errors
-      }
+      writeVerifiedSessionToStorage(normalizedStudent);
       return true;
     },
-    []
+    [clearCurriculumMemory]
   );
 
   const logout = useCallback(() => {
@@ -692,12 +788,137 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProgress(null);
     setStudyVault({});
     setLastSyncResult(null);
+    clearCurriculumMemory();
     try {
       localStorage.removeItem(STORAGE_KEYS.SESSION);
     } catch {
       // Ignore storage errors
     }
-  }, []);
+  }, [clearCurriculumMemory]);
+
+  // Clear or prune hydrated chapters whenever student logs out or unlocked chapters shrink
+  useEffect(() => {
+    if (!currentStudent) {
+      clearCurriculumMemory();
+      return;
+    }
+    const allowedSet = new Set(unlockedAccess.chapters);
+    const currentKeys = Object.keys(hydratedChaptersRef.current).map(Number);
+    const removedAny = currentKeys.some((id) => !allowedSet.has(id));
+    if (removedAny) {
+      const nextMap: Record<number, ChapterData> = {};
+      for (const id of currentKeys) {
+        if (allowedSet.has(id)) {
+          nextMap[id] = hydratedChaptersRef.current[id];
+        }
+      }
+      hydratedChaptersRef.current = nextMap;
+      setHydratedChapters(nextMap);
+    }
+  }, [currentStudent, unlockedAccess.chapters, clearCurriculumMemory]);
+
+  const ensureChapterLoaded = useCallback(
+    async (chapterId: number): Promise<ChapterData | null> => {
+      if (!currentStudent) return null;
+      if (!isChapterUnlocked(unlockedAccess, chapterId)) return null;
+
+      const existing = hydratedChaptersRef.current[chapterId];
+      if (existing && (existing.vocab.length > 0 || existing.sentences.length > 0)) {
+        return existing;
+      }
+
+      const inFlight = inFlightLessonRequestsRef.current.get(chapterId);
+      if (inFlight) {
+        return inFlight;
+      }
+
+      setLoadingChapterIds((prev) => (prev.includes(chapterId) ? prev : [...prev, chapterId]));
+      setCurriculumLoadError(null);
+
+      const activeCode = currentStudent.code;
+      const task = (async (): Promise<ChapterData | null> => {
+        try {
+          const result = await fetchLessonFromServer(currentStudent, chapterId);
+          if (result.ok) {
+            // Guard against stale async completion after logout or student switch
+            if (!localStorage.getItem(STORAGE_KEYS.SESSION)) {
+              return null;
+            }
+            const loadedChapter = result.chapter;
+            hydratedChaptersRef.current = {
+              ...hydratedChaptersRef.current,
+              [chapterId]: loadedChapter,
+            };
+            setHydratedChapters((prev) => ({
+              ...prev,
+              [chapterId]: loadedChapter,
+            }));
+            return loadedChapter;
+          }
+
+          if (result.banned || result.deviceMismatch) {
+            logout();
+            return null;
+          }
+
+          setCurriculumLoadError(result.error || `Failed to load Chapter ${chapterId}.`);
+          return null;
+        } finally {
+          inFlightLessonRequestsRef.current.delete(chapterId);
+          setLoadingChapterIds((prev) => prev.filter((id) => id !== chapterId));
+        }
+      })();
+
+      if (activeCode) {
+        inFlightLessonRequestsRef.current.set(chapterId, task);
+      }
+      return task;
+    },
+    [currentStudent, unlockedAccess, logout]
+  );
+
+  const ensureChaptersLoaded = useCallback(
+    async (chapterIds: number[]): Promise<ChapterData[]> => {
+      if (!currentStudent) return [];
+      const uniqueUnlockedIds = Array.from(new Set(chapterIds)).filter((id) =>
+        isChapterUnlocked(unlockedAccess, id)
+      );
+      if (uniqueUnlockedIds.length === 0) return [];
+
+      const loaded: ChapterData[] = [];
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < uniqueUnlockedIds.length; i += BATCH_SIZE) {
+        const batch = uniqueUnlockedIds.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(batch.map((id) => ensureChapterLoaded(id)));
+        for (const ch of results) {
+          if (ch) loaded.push(ch);
+        }
+      }
+      return loaded;
+    },
+    [currentStudent, unlockedAccess, ensureChapterLoaded]
+  );
+
+  const ensureUnlockedChaptersLoaded = useCallback(async (): Promise<ChapterData[]> => {
+    return ensureChaptersLoaded(unlockedAccess.chapters);
+  }, [ensureChaptersLoaded, unlockedAccess.chapters]);
+
+  const chapters = useMemo<ChapterData[]>(() => {
+    const allowedSet = new Set(unlockedAccess.chapters);
+    return CHAPTERS_DATA.map((meta) => {
+      if (allowedSet.has(meta.id) && hydratedChapters[meta.id]) {
+        return hydratedChapters[meta.id];
+      }
+      return meta;
+    });
+  }, [hydratedChapters, unlockedAccess.chapters]);
+
+  const hydratedChapterIds = useMemo<number[]>(
+    () => Object.keys(hydratedChapters).map(Number).sort((a, b) => a - b),
+    [hydratedChapters]
+  );
+
+  const isHydratingChapters = loadingChapterIds.length > 0;
 
   const isItemBookmarked = useCallback(
     (itemType: StudyBookmarkItemType, itemId: string): boolean => {
@@ -1529,6 +1750,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     togglePinyin,
     currentStudent,
     unlockedAccess,
+    chapters,
+    hydratedChapterIds,
+    loadingChapterIds,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureChapterLoaded,
+    ensureChaptersLoaded,
+    ensureUnlockedChaptersLoaded,
     refreshStudentAccess,
     login,
     logout,

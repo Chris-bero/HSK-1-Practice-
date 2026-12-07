@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA } from '../data/chaptersData';
 import { ChapterData, FinalExamModelId, FinalExamResult } from '../types';
 import { isChapterUnlocked } from '../utils/accessControl';
 import {
@@ -23,6 +22,7 @@ import {
   FINAL_EXAM_MODELS,
   formatChapterScopeLabel,
 } from '../utils/finalExamGenerator';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import { LockedAccessModal } from './LockedAccessModal';
 
 interface FinalExamsPortalViewProps {
@@ -53,12 +53,23 @@ export function FinalExamsPortalView({
   onStartFinalExam,
   onBack,
 }: FinalExamsPortalViewProps) {
-  const { unlockedAccess, progress } = useApp();
+  const {
+    chapters: allChapters,
+    unlockedAccess,
+    progress,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
+  } = useApp();
+
+  useEffect(() => {
+    void ensureUnlockedChaptersLoaded();
+  }, [ensureUnlockedChaptersLoaded]);
 
   const unlockedChapterIds = useMemo(
     () =>
-      CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)).map((ch) => ch.id),
-    [unlockedAccess]
+      allChapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)).map((ch) => ch.id),
+    [allChapters, unlockedAccess]
   );
 
   const [selectedChapterIds, setSelectedChapterIds] = useState<number[]>(() =>
@@ -89,7 +100,7 @@ export function FinalExamsPortalView({
   const applyRangePreset = (minId: number, maxId: number) => {
     const matching = unlockedChapterIds.filter((id) => id >= minId && id <= maxId);
     if (matching.length === 0) {
-      const firstLocked = CHAPTERS_DATA.find(
+      const firstLocked = allChapters.find(
         (c) => c.id >= minId && c.id <= maxId && !isChapterUnlocked(unlockedAccess, c.id)
       );
       if (firstLocked) setLockedChapterModal(firstLocked);
@@ -100,10 +111,13 @@ export function FinalExamsPortalView({
 
   const scopeStats = useMemo(() => {
     const selectedSet = new Set(selectedChapterIds);
-    const chapters = CHAPTERS_DATA.filter((c) => selectedSet.has(c.id));
-    const vocabCount = chapters.reduce((sum, c) => sum + c.vocab.length, 0);
-    const sentenceCount = chapters.reduce((sum, c) => sum + c.sentences.length, 0);
-    const estimate = estimateFinalExamScope(selectedChapterIds);
+    const chapters = allChapters.filter((c) => selectedSet.has(c.id));
+    const vocabCount = chapters.reduce((sum, c) => sum + (c.vocabCount ?? c.vocab.length), 0);
+    const sentenceCount = chapters.reduce(
+      (sum, c) => sum + (c.sentenceCount ?? c.sentences.length),
+      0
+    );
+    const estimate = estimateFinalExamScope(selectedChapterIds, allChapters);
     return {
       chapterCount: chapters.length,
       vocabCount,
@@ -115,7 +129,7 @@ export function FinalExamsPortalView({
       durationMinutes: estimate.durationMinutes,
       scopeLabel: formatChapterScopeLabel(selectedChapterIds),
     };
-  }, [selectedChapterIds]);
+  }, [allChapters, selectedChapterIds]);
 
   const finalResults: FinalExamResult[] = progress?.finalExamResults ?? [];
 
@@ -283,9 +297,19 @@ export function FinalExamsPortalView({
           </button>
         </div>
 
+        {(isHydratingChapters || curriculumLoadError) && (
+          <CurriculumLoadingState
+            compact
+            title="Syncing unlocked chapter pools for final exams..."
+            subtitle="Loading vocabulary and sentences into memory so exam models reflect all selected chapters."
+            error={curriculumLoadError}
+            onRetry={() => void ensureUnlockedChaptersLoaded()}
+          />
+        )}
+
         {/* 15-Chapter Interactive Checkbox Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-          {CHAPTERS_DATA.map((ch) => {
+          {allChapters.map((ch) => {
             const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
             const checked = selectedChapterIds.includes(ch.id);
             return (

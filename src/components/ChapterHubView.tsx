@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,6 +26,7 @@ import { getChapterTrueFalseItems } from '../data/trueFalseData';
 import { ChapterData, DrillType, QuizMode, SessionDrillKey } from '../types';
 import { speakChinese, stopChineseSpeech } from '../utils/speech';
 import { BookmarkNoteControls } from './BookmarkNoteControls';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import { RubyChinese } from './RubyChinese';
 
 interface ChapterHubViewProps {
@@ -439,11 +440,34 @@ export function ChapterHubView({
   onOpenLab,
   onBack,
 }: ChapterHubViewProps) {
-  const { progress, analytics, showPinyin, getItemNote, studyVault } = useApp();
+  const {
+    progress,
+    analytics,
+    showPinyin,
+    getItemNote,
+    studyVault,
+    loadingChapterIds,
+    curriculumLoadError,
+    ensureChapterLoaded,
+  } = useApp();
   const [studyDrawerOpen, setStudyDrawerOpen] = useState(false);
   const [studyDrawerTab, setStudyDrawerTab] = useState<'vocab' | 'sentences'>('vocab');
   const [speakingItemKey, setSpeakingItemKey] = useState<string | null>(null);
   const [activeSkillFilter, setActiveSkillFilter] = useState<SkillFilter>('all');
+
+  const expectedVocabCount = chapter.vocabCount ?? chapter.vocab.length;
+  const expectedSentenceCount = chapter.sentenceCount ?? chapter.sentences.length;
+  const needsHydration =
+    chapter.vocab.length === 0 &&
+    chapter.sentences.length === 0 &&
+    (expectedVocabCount > 0 || expectedSentenceCount > 0);
+  const isHydratingThisChapter = loadingChapterIds.includes(chapter.id);
+
+  useEffect(() => {
+    if (needsHydration) {
+      void ensureChapterLoaded(chapter.id);
+    }
+  }, [needsHydration, chapter.id, ensureChapterLoaded]);
 
   const { englishTheme, chineseLesson } = parseChapterSubtitle(chapter.subtitleAr);
 
@@ -607,9 +631,9 @@ export function ChapterHubView({
                   {chapter.titleAr} · 第{chapter.id}课
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{chapter.vocab.length} vocab</span>
+                <span>{expectedVocabCount} vocab</span>
                 <span aria-hidden="true">·</span>
-                <span>{chapter.sentences.length} sentences</span>
+                <span>{expectedSentenceCount} sentences</span>
                 <span aria-hidden="true">·</span>
                 <span className="font-semibold text-[#15803D] dark:text-[#22C55E]">
                   {completionPercent}% complete
@@ -681,14 +705,25 @@ export function ChapterHubView({
       </div>
 
       {!hasAnyContent ? (
-        <div className="neo-frame rounded-xl p-12 text-center space-y-3">
-          <p className="text-xl font-bold text-[#1C1917] dark:text-[#F5F2EB]">
-            Chapter content coming soon
-          </p>
-          <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
-            No vocabulary or sentences have been added to this chapter yet.
-          </p>
-        </div>
+        needsHydration || isHydratingThisChapter ? (
+          <CurriculumLoadingState
+            title={`Loading Chapter ${chapter.id} (${chapter.titleAr})...`}
+            subtitle="Fetching vocabulary, sentences, and interactive drills securely into session memory."
+            error={curriculumLoadError}
+            onRetry={() => void ensureChapterLoaded(chapter.id)}
+            onBack={onBack}
+            backLabel="Back to All 15 Chapters"
+          />
+        ) : (
+          <div className="neo-frame rounded-xl p-12 text-center space-y-3">
+            <p className="text-xl font-bold text-[#1C1917] dark:text-[#F5F2EB]">
+              Chapter content coming soon
+            </p>
+            <p className="text-sm text-[#57534E] dark:text-[#A8A29E]">
+              No vocabulary or sentences have been added to this chapter yet.
+            </p>
+          </div>
+        )
       ) : (
         <>
           {/* Dedicated Chapter Exam (40 Questions) + Mixed Comprehensive Review */}

@@ -18,9 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA } from '../data/chaptersData';
 import { AppView, StudyBookmarkItemType } from '../types';
 import { initChineseVoices, speakChinese, stopChineseSpeech } from '../utils/speech';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import { RubyChinese } from './RubyChinese';
 
 interface VaultViewProps {
@@ -56,12 +56,20 @@ function shuffleArray<T>(items: T[]): T[] {
 export function VaultView({ onNavigate }: VaultViewProps) {
   const {
     currentStudent,
+    chapters,
+    isHydratingChapters,
+    curriculumLoadError,
+    ensureUnlockedChaptersLoaded,
     studyVault,
     showPinyin,
     togglePinyin,
     saveItemNote,
     removeVaultEntry,
   } = useApp();
+
+  useEffect(() => {
+    void ensureUnlockedChaptersLoaded();
+  }, [ensureUnlockedChaptersLoaded]);
 
   const [filter, setFilter] = useState<VaultFilter>('all');
   const [speakingKey, setSpeakingKey] = useState<string | null>(null);
@@ -114,7 +122,7 @@ export function VaultView({ onNavigate }: VaultViewProps) {
       { chapterId: number; chapterTitleAr: string; hanzi: string; pinyin: string; arabic: string }
     >();
 
-    for (const ch of CHAPTERS_DATA) {
+    for (const ch of chapters) {
       for (const v of ch.vocab) {
         vocabMap.set(v.id, {
           chapterId: ch.id,
@@ -135,7 +143,7 @@ export function VaultView({ onNavigate }: VaultViewProps) {
       }
     }
     return { vocabMap, sentenceMap };
-  }, []);
+  }, [chapters]);
 
   const resolvedItems = useMemo<ResolvedVaultItem[]>(() => {
     const list: ResolvedVaultItem[] = [];
@@ -236,15 +244,15 @@ export function VaultView({ onNavigate }: VaultViewProps) {
     if (!activePracticeItem) return [];
     const pool =
       activePracticeItem.itemType === 'vocab'
-        ? CHAPTERS_DATA.flatMap((ch) => ch.vocab.map((v) => v.arabic))
-        : CHAPTERS_DATA.flatMap((ch) => ch.sentences.map((s) => s.arabic));
+        ? chapters.flatMap((ch) => ch.vocab.map((v) => v.arabic))
+        : chapters.flatMap((ch) => ch.sentences.map((s) => s.arabic));
 
     const uniqueDistractors = Array.from(
       new Set(pool.filter((a) => a !== activePracticeItem.arabic))
     );
     const chosen = shuffleArray(uniqueDistractors).slice(0, 3);
     return shuffleArray([activePracticeItem.arabic, ...chosen]);
-  }, [activePracticeItem]);
+  }, [activePracticeItem, chapters]);
 
   const handleAnswerQuiz = (option: string) => {
     if (!activePracticeItem || quizSelectedAnswer !== null) return;
@@ -614,7 +622,14 @@ export function VaultView({ onNavigate }: VaultViewProps) {
 
       {/* Screen Vault List */}
       <div className="no-print">
-        {resolvedItems.length === 0 ? (
+        {(isHydratingChapters || curriculumLoadError) && resolvedItems.length === 0 ? (
+          <CurriculumLoadingState
+            title="Loading Your Study Vault..."
+            subtitle="Fetching unlocked chapter definitions into memory to resolve your saved words and notes."
+            error={curriculumLoadError}
+            onRetry={() => void ensureUnlockedChaptersLoaded()}
+          />
+        ) : resolvedItems.length === 0 ? (
           <div className="rounded-xl border border-[#1C1917]/12 dark:border-[#F5F2EB]/12 bg-white dark:bg-[#1E1C1A] p-10 sm:p-14 text-center space-y-4">
             <div className="w-14 h-14 mx-auto rounded-xl border border-[#D97706]/30 dark:border-[#F59E0B]/35 bg-[#D97706]/10 dark:bg-[#F59E0B]/12 flex items-center justify-center text-[#D97706] dark:text-[#F59E0B]">
               <Star className="w-7 h-7" />

@@ -16,7 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA, DRILL_METADATA } from '../data/chaptersData';
+import { DRILL_METADATA } from '../data/chaptersData';
 import { getChapterTrueFalseItems } from '../data/trueFalseData';
 import { formatStudyDurationHM } from '../hooks/useActiveStudyTimer';
 import { ChapterData, DrillType } from '../types';
@@ -71,7 +71,21 @@ export function StudentProfileModal({
   onJumpToChapter,
   onStartMistakeReview,
 }: StudentProfileModalProps) {
-  const { currentStudent, unlockedAccess, progress, analytics, showPinyin } = useApp();
+  const {
+    chapters,
+    currentStudent,
+    unlockedAccess,
+    progress,
+    analytics,
+    showPinyin,
+    ensureUnlockedChaptersLoaded,
+  } = useApp();
+
+  useEffect(() => {
+    if (isOpen) {
+      void ensureUnlockedChaptersLoaded();
+    }
+  }, [isOpen, ensureUnlockedChaptersLoaded]);
 
   // Close on Escape and lock body scroll while open
   useEffect(() => {
@@ -91,7 +105,7 @@ export function StudentProfileModal({
   const chapterSummaryRows = useMemo(() => {
     if (!progress) return [];
     const chapterExams = progress.chapterExamResults ?? [];
-    return CHAPTERS_DATA.map((ch) => {
+    return chapters.map((ch) => {
       const stat = progress.chapterStats[ch.id];
       const solved = stat?.solved ?? 0;
       const correct = stat?.correct ?? 0;
@@ -116,7 +130,7 @@ export function StudentProfileModal({
         bestExamPct,
       };
     });
-  }, [progress, unlockedAccess]);
+  }, [chapters, progress, unlockedAccess]);
 
   const examStats = useMemo(() => {
     const chapterExams = progress?.chapterExamResults ?? [];
@@ -161,12 +175,12 @@ export function StudentProfileModal({
       .slice(0, 4);
   }, [chapterSummaryRows]);
 
-  // Most Missed Questions & Words resolved from CHAPTERS_DATA + TRUE_FALSE_DATA
+  // Most Missed Questions & Words resolved from hydrated chapters + TRUE_FALSE_DATA
   const mostMissedItems = useMemo<ResolvedMissedItem[]>(() => {
     if (!progress || !progress.mistakes.length) return [];
 
     // Aggregate by (chapterId + sourceItemId) so if a word/sentence was missed in multiple drills, we show total misses cleanly
-    const chapterMap = new Map<number, ChapterData>(CHAPTERS_DATA.map((c) => [c.id, c]));
+    const chapterMap = new Map<number, ChapterData>(chapters.map((c) => [c.id, c]));
 
     const resolved: ResolvedMissedItem[] = [];
     for (const m of progress.mistakes) {
@@ -232,7 +246,7 @@ export function StudentProfileModal({
         return b.recordedAt.localeCompare(a.recordedAt);
       })
       .slice(0, 8);
-  }, [progress]);
+  }, [chapters, progress]);
 
   if (!isOpen || !currentStudent || !progress) return null;
 

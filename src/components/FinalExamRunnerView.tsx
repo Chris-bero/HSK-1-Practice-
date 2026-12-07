@@ -25,6 +25,7 @@ import {
 } from '../types';
 import { generateFinalExam } from '../utils/finalExamGenerator';
 import { stopChineseSpeech } from '../utils/speech';
+import { CurriculumLoadingState } from './CurriculumLoadingState';
 import {
   WrongQuestionSummaryItem,
   WrongQuestionsSummaryModal,
@@ -51,13 +52,37 @@ export function FinalExamRunnerView({
   chapterIds,
   onExit,
 }: FinalExamRunnerViewProps) {
-  const { showPinyin, recordFinalExamResult, recordCompletedSession } = useApp();
+  const {
+    chapters,
+    curriculumLoadError,
+    ensureChaptersLoaded,
+    showPinyin,
+    recordFinalExamResult,
+    recordCompletedSession,
+  } = useApp();
+
+  const missingChapterIds = useMemo(() => {
+    return chapterIds.filter((id) => {
+      const ch = chapters.find((item) => item.id === id);
+      if (!ch) return false;
+      const expected = (ch.vocabCount ?? 0) + (ch.sentenceCount ?? 0);
+      return expected > 0 && ch.vocab.length === 0 && ch.sentences.length === 0;
+    });
+  }, [chapterIds, chapters]);
+
+  const needsHydration = missingChapterIds.length > 0;
+
+  useEffect(() => {
+    if (missingChapterIds.length > 0) {
+      void ensureChaptersLoaded(missingChapterIds);
+    }
+  }, [missingChapterIds, ensureChaptersLoaded]);
 
   const [retakeNonce, setRetakeNonce] = useState(0);
   const [retryQuestionIds, setRetryQuestionIds] = useState<string[] | null>(null);
   const examPaper = useMemo(
-    () => generateFinalExam(modelId, chapterIds, retakeNonce),
-    [modelId, chapterIds, retakeNonce]
+    () => generateFinalExam(modelId, chapterIds, retakeNonce, chapters),
+    [modelId, chapterIds, retakeNonce, chapters]
   );
 
   const isWrongRetryMode = Boolean(retryQuestionIds && retryQuestionIds.length > 0);
@@ -228,7 +253,7 @@ export function FinalExamRunnerView({
 
   // 60-minute countdown timer
   useEffect(() => {
-    if (isSubmitted) return;
+    if (isSubmitted || needsHydration) return;
 
     const timer = window.setInterval(() => {
       setRemainingSeconds((prev) => {
@@ -244,7 +269,7 @@ export function FinalExamRunnerView({
     return () => {
       window.clearInterval(timer);
     };
-  }, [isSubmitted, submitExam, retakeNonce]);
+  }, [isSubmitted, needsHydration, submitExam, retakeNonce]);
 
   const handleSelectOption = (questionId: string, optionId: string) => {
     if (isSubmitted) return;
@@ -745,6 +770,24 @@ export function FinalExamRunnerView({
           )}
         </div>
       </motion.section>
+    );
+  }
+
+  if (needsHydration && !isSubmitted && !isWrongRetryMode) {
+    return (
+      <section className="mx-auto max-w-4xl px-4 sm:px-6 py-10">
+        <CurriculumLoadingState
+          title="Preparing Final Exam Paper..."
+          subtitle="Loading authorized chapter content securely into memory before starting your exam timer."
+          error={curriculumLoadError}
+          onRetry={() => void ensureChaptersLoaded(missingChapterIds)}
+          onBack={() => {
+            stopChineseSpeech();
+            onExit();
+          }}
+          backLabel="Exit Exam"
+        />
+      </section>
     );
   }
 

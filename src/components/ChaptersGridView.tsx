@@ -5,13 +5,13 @@ import {
   BookMarked,
   CheckCircle2,
   FolderClock,
+  Loader2,
   Lock,
   Unlock,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
-import { CHAPTERS_DATA } from '../data/chaptersData';
 import { getChapterTrueFalseItems } from '../data/trueFalseData';
 import { ChapterData } from '../types';
 import { countUnlockedChapters, isChapterUnlocked } from '../utils/accessControl';
@@ -45,13 +45,13 @@ function parseChapterSubtitle(subtitle: string): {
 }
 
 export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
-  const { progress, analytics, unlockedAccess } = useApp();
+  const { chapters, loadingChapterIds, progress, analytics, unlockedAccess } = useApp();
   const [emptyChapterModal, setEmptyChapterModal] = useState<ChapterData | null>(null);
   const [lockedChapterModal, setLockedChapterModal] = useState<ChapterData | null>(null);
   const [activeFilter, setActiveFilter] = useState<ChapterFilter>('all');
 
   const unlockedCount = countUnlockedChapters(unlockedAccess);
-  const isFullChapters = unlockedCount >= CHAPTERS_DATA.length;
+  const isFullChapters = unlockedCount >= chapters.length;
 
   const curriculumTotals = useMemo(() => {
     let vocab = 0;
@@ -60,9 +60,9 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
     let inProgressChapters = 0;
     let notStartedChapters = 0;
 
-    CHAPTERS_DATA.forEach((ch) => {
-      vocab += ch.vocab.length;
-      sentences += ch.sentences.length;
+    chapters.forEach((ch) => {
+      vocab += ch.vocabCount ?? ch.vocab.length;
+      sentences += ch.sentenceCount ?? ch.sentences.length;
       const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
       if (!unlocked) return;
       const pct = analytics.getChapterCompletion(ch.id);
@@ -78,7 +78,7 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
       inProgressChapters,
       notStartedChapters,
     };
-  }, [analytics, unlockedAccess]);
+  }, [analytics, chapters, unlockedAccess]);
 
   const bestExamByChapter = useMemo(() => {
     const map = new Map<number, { score: number; total: number; percentage: number }>();
@@ -96,7 +96,7 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
   }, [progress?.chapterExamResults]);
 
   const filteredChapters = useMemo(() => {
-    return CHAPTERS_DATA.filter((chapter) => {
+    return chapters.filter((chapter) => {
       if (activeFilter === 'all') return true;
       const isUnlocked = isChapterUnlocked(unlockedAccess, chapter.id);
       if (!isUnlocked) return false;
@@ -105,7 +105,7 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
       if (activeFilter === 'in-progress') return completion > 0 && completion < 100;
       return completion === 0;
     });
-  }, [activeFilter, analytics, unlockedAccess]);
+  }, [activeFilter, analytics, chapters, unlockedAccess]);
 
   const handleCardClick = (chapter: ChapterData) => {
     if (!isChapterUnlocked(unlockedAccess, chapter.id)) {
@@ -113,7 +113,9 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
       return;
     }
 
-    const totalItems = chapter.vocab.length + chapter.sentences.length;
+    const totalItems =
+      (chapter.vocabCount ?? chapter.vocab.length) +
+      (chapter.sentenceCount ?? chapter.sentences.length);
     if (totalItems === 0) {
       setEmptyChapterModal(chapter);
       return;
@@ -122,7 +124,7 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
   };
 
   const filterTabs: { id: ChapterFilter; label: string; count: number }[] = [
-    { id: 'all', label: 'All Chapters', count: CHAPTERS_DATA.length },
+    { id: 'all', label: 'All Chapters', count: chapters.length },
     { id: 'in-progress', label: 'In Progress', count: curriculumTotals.inProgressChapters },
     { id: 'completed', label: 'Completed', count: curriculumTotals.completedChapters },
     { id: 'not-started', label: 'Not Started', count: curriculumTotals.notStartedChapters },
@@ -241,7 +243,7 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
           </div>
 
           <span className="text-xs text-[#57534E] dark:text-[#A8A29E] tabular-nums">
-            Showing {filteredChapters.length} of {CHAPTERS_DATA.length} chapters
+            Showing {filteredChapters.length} of {chapters.length} chapters
           </span>
         </div>
       </div>
@@ -266,8 +268,11 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredChapters.map((chapter) => {
-            const itemCount = chapter.vocab.length + chapter.sentences.length;
+            const vocabCount = chapter.vocabCount ?? chapter.vocab.length;
+            const sentenceCount = chapter.sentenceCount ?? chapter.sentences.length;
+            const itemCount = vocabCount + sentenceCount;
             const isEmpty = itemCount === 0;
+            const isLoading = loadingChapterIds.includes(chapter.id);
             const isUnlocked = isChapterUnlocked(unlockedAccess, chapter.id);
             const completion = analytics.getChapterCompletion(chapter.id);
             const isCompleted = isUnlocked && completion === 100;
@@ -325,6 +330,8 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
                         <Lock className="w-3.5 h-3.5" />
                         <span>Locked</span>
                       </span>
+                    ) : isLoading ? (
+                      <Loader2 className="w-4 h-4 text-[#B91C1C] dark:text-[#EF4444] animate-spin shrink-0" />
                     ) : isCompleted ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-[#15803D] dark:text-[#22C55E] shrink-0">
                         <CheckCircle2 className="w-4 h-4" />
@@ -366,10 +373,10 @@ export function ChaptersGridView({ onSelectChapter }: ChaptersGridViewProps) {
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="inline-flex items-center gap-1 font-medium text-[#1C1917]/85 dark:text-[#F5F2EB]/85">
                             <BookMarked className="w-3.5 h-3.5 text-[#D97706] dark:text-[#F59E0B] shrink-0" />
-                            <span>{chapter.vocab.length} vocab</span>
+                            <span>{vocabCount} vocab</span>
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span>{chapter.sentences.length} sentences</span>
+                          <span>{sentenceCount} sentences</span>
                           {tfCount > 0 && (
                             <>
                               <span aria-hidden="true">·</span>

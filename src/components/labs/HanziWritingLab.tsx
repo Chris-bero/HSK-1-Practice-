@@ -13,10 +13,10 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
-import { CHAPTERS_DATA } from '../../data/chaptersData';
 import { ChapterData, VocabItem } from '../../types';
 import { isChapterUnlocked } from '../../utils/accessControl';
 import { speakChinese, stopChineseSpeech } from '../../utils/speech';
+import { CurriculumLoadingState } from '../CurriculumLoadingState';
 
 interface HanziWritingLabProps {
   initialChapterId?: number;
@@ -35,11 +35,18 @@ export function HanziWritingLab({
   initialChar,
   onSelectLockedChapter,
 }: HanziWritingLabProps) {
-  const { unlockedAccess, theme } = useApp();
+  const {
+    chapters,
+    unlockedAccess,
+    loadingChapterIds,
+    curriculumLoadError,
+    ensureChapterLoaded,
+    theme,
+  } = useApp();
 
   const unlockedChapters = useMemo(
-    () => CHAPTERS_DATA.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
-    [unlockedAccess]
+    () => chapters.filter((ch) => isChapterUnlocked(unlockedAccess, ch.id)),
+    [chapters, unlockedAccess]
   );
 
   const defaultChapterId = useMemo(() => {
@@ -97,17 +104,28 @@ export function HanziWritingLab({
     () =>
       unlockedChapters.find((ch) => ch.id === selectedChapterId) ??
       unlockedChapters[0] ??
-      CHAPTERS_DATA[0],
-    [selectedChapterId, unlockedChapters]
+      chapters[0],
+    [chapters, selectedChapterId, unlockedChapters]
   );
 
-  const activeWord = useMemo<VocabItem>(() => {
+  useEffect(() => {
+    if (activeChapter && isChapterUnlocked(unlockedAccess, activeChapter.id)) {
+      void ensureChapterLoaded(activeChapter.id);
+    }
+  }, [activeChapter, unlockedAccess, ensureChapterLoaded]);
+
+  const activeWord = useMemo<VocabItem | undefined>(() => {
     if (selectedWordId) {
       const found = activeChapter.vocab.find((v) => v.id === selectedWordId);
       if (found) return found;
     }
     return activeChapter.vocab[0];
   }, [activeChapter, selectedWordId]);
+
+  const isChapterHydrating =
+    Boolean(activeChapter) &&
+    activeChapter.vocab.length === 0 &&
+    ((activeChapter.vocabCount ?? 0) > 0 || loadingChapterIds.includes(activeChapter.id));
 
   useEffect(() => {
     if (initialWordId && activeChapter.vocab.some((v) => v.id === initialWordId)) {
@@ -125,11 +143,11 @@ export function HanziWritingLab({
   }, [initialWordId, initialChar, activeChapter]);
 
   const hanziChars = useMemo(
-    () => extractHanziChars(activeWord?.hanzi ?? '你'),
+    () => (activeWord ? extractHanziChars(activeWord.hanzi) : []),
     [activeWord]
   );
 
-  const activeChar = hanziChars[selectedCharIdx] ?? hanziChars[0] ?? '你';
+  const activeChar = hanziChars[selectedCharIdx] ?? hanziChars[0] ?? '';
 
   useEffect(() => {
     return () => {
@@ -178,7 +196,7 @@ export function HanziWritingLab({
   // Mount & rebuild HanziWriter cleanly whenever character, mode, or theme changes
   useEffect(() => {
     const container = mountRef.current;
-    if (!container || !activeChar) return;
+    if (!container || !activeChar || !activeWord) return;
 
     container.innerHTML = '';
     writerRef.current = null;
@@ -242,7 +260,7 @@ export function HanziWritingLab({
       }
       writerRef.current = null;
     };
-  }, [activeChar, canvasMode, theme, showOutline, canvasSize, startQuizOnWriter]);
+  }, [activeChar, activeWord, canvasMode, theme, showOutline, canvasSize, startQuizOnWriter]);
 
   const handleAnimateStrokes = () => {
     if (canvasMode !== 'animate') {
@@ -300,6 +318,7 @@ export function HanziWritingLab({
       setSelectedCharIdx(selectedCharIdx + 1);
       return;
     }
+    if (!activeWord || activeChapter.vocab.length === 0) return;
     const wordIndex = activeChapter.vocab.findIndex((v) => v.id === activeWord.id);
     const nextWord = activeChapter.vocab[(wordIndex + 1) % activeChapter.vocab.length];
     if (nextWord) {
@@ -317,12 +336,13 @@ export function HanziWritingLab({
             Select a chapter to practice writing its vocabulary:
           </p>
           <span className="text-xs font-bold text-[#1C1917] dark:text-[#F5F2EB] tabular-nums">
-            {activeChapter.titleAr} (第{activeChapter.id}课) · {activeChapter.vocab.length} words
+            {activeChapter.titleAr} (第{activeChapter.id}课) ·{' '}
+            {activeChapter.vocabCount ?? activeChapter.vocab.length} words
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {CHAPTERS_DATA.map((ch) => {
+          {chapters.map((ch) => {
             const unlocked = isChapterUnlocked(unlockedAccess, ch.id);
             const isActive = activeChapter.id === ch.id;
             return (
@@ -349,6 +369,14 @@ export function HanziWritingLab({
       </div>
 
       {/* Main workspace: interactive canvas first on mobile + chapter vocabulary list */}
+      {(isChapterHydrating || (curriculumLoadError && activeChapter.vocab.length === 0)) ? (
+        <CurriculumLoadingState
+          title={`Loading ${activeChapter.titleAr} Stroke Data...`}
+          subtitle="Fetching this chapter's authorized vocabulary into memory before initializing the writing grid."
+          error={curriculumLoadError}
+          onRetry={() => void ensureChapterLoaded(activeChapter.id)}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Sidebar: chapter vocabulary list */}
         <aside className="order-2 lg:order-1 lg:col-span-4 rounded-xl border border-[#1C1917]/12 dark:border-[#F5F2EB]/12 bg-white dark:bg-[#1E1C1A] overflow-hidden">
@@ -706,6 +734,7 @@ export function HanziWritingLab({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

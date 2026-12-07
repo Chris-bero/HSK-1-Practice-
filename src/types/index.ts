@@ -9,6 +9,7 @@ export interface Student {
   id: string;
   name: string;
   code: string;
+  status?: string;
   unlockedAccess?: UnlockedAccess;
   boundDeviceId?: string;
 }
@@ -50,6 +51,8 @@ export interface ChapterData {
   chineseNumeral: string;
   titleAr: string;
   subtitleAr: string;
+  vocabCount?: number;
+  sentenceCount?: number;
   vocab: VocabItem[];
   sentences: SentenceItem[];
 }

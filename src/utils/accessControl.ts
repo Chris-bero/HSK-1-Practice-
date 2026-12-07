@@ -283,37 +283,351 @@ export function evaluateDeviceBinding(
   };
 }
 
-export function getOrCreateClientDeviceId(): string {
-  if (typeof window === 'undefined') return 'DEV-SSR';
+const SESSION_SEAL_DOMAIN = 'HSK1-EN-SESSION-V2';
+const REGISTRY_SEAL_DOMAIN = 'HSK1-EN-REGISTRY-V2';
+
+let cachedCompositeFingerprint: string | null = null;
+
+function fnv1a32(input: string, seed: number): number {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+function computeDeterministicHex64(input: string): string {
+  const high = fnv1a32(input, 0x811c9dc5);
+  const reversed = input.split('').reverse().join('');
+  const low = fnv1a32(`${reversed}|${input.length}`, 0x9e3779b1);
+  return `${high.toString(16).padStart(8, '0')}${low.toString(16).padStart(8, '0')}`.toUpperCase();
+}
+
+function computeKeyedMacHex(canonicalPayload: string, deviceFingerprint: string, domain: string): string {
+  const material = `${domain}|${deviceFingerprint}|${canonicalPayload}`;
+  const h1 = fnv1a32(material, 0x811c9dc5);
+  const h2 = fnv1a32(`${material}|${h1.toString(16)}`, 0x9e3779b1);
+  const h3 = fnv1a32(`${deviceFingerprint}|${canonicalPayload.split('').reverse().join('')}|${h2.toString(16)}`, 0x517cc1b7);
+  return (
+    h1.toString(16).padStart(8, '0') +
+    h2.toString(16).padStart(8, '0') +
+    h3.toString(16).padStart(8, '0')
+  ).toUpperCase();
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function computeCanvasHash(): string {
+  if (typeof document === 'undefined') return 'no-dom';
   try {
-    const existing = localStorage.getItem(CLIENT_DEVICE_ID_KEY);
-    if (existing && existing.trim()) {
-      return existing.trim();
-    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 220;
+    canvas.height = 44;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 'no-2d';
+
+    ctx.textBaseline = 'top';
+    ctx.font = '14px "Arial", sans-serif';
+    ctx.fillStyle = '#F9F6F0';
+    ctx.fillRect(0, 0, 220, 44);
+    ctx.fillStyle = '#B91C1C';
+    ctx.fillRect(6, 6, 36, 18);
+    ctx.fillStyle = '#1C1917';
+    ctx.fillText('HSK1-FP-v1', 48, 8);
+    ctx.strokeStyle = 'rgba(21, 128, 61, 0.75)';
+    ctx.beginPath();
+    ctx.arc(24, 28, 10, 0, Math.PI * 1.5);
+    ctx.stroke();
+
+    const dataUrl = canvas.toDataURL();
+    if (!dataUrl) return 'empty-canvas';
+    return computeDeterministicHex64(dataUrl);
+  } catch {
+    return 'canvas-blocked';
+  }
+}
+
+function getScreenDimensionsSignal(): string {
+  if (typeof window === 'undefined' || !window.screen) return '0x0x0';
+  const width = Number(window.screen.width) || 0;
+  const height = Number(window.screen.height) || 0;
+  const colorDepth = Number(window.screen.colorDepth) || 0;
+  return `${width}x${height}x${colorDepth}`;
+}
+
+function getPlatformSignal(): string {
+  if (typeof navigator === 'undefined') return 'unknown';
+  const navWithUaData = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  const platform =
+    (typeof navigator.platform === 'string' && navigator.platform.trim()) ||
+    (typeof navWithUaData.userAgentData?.platform === 'string' &&
+      navWithUaData.userAgentData.platform.trim()) ||
+    'unknown';
+  return platform;
+}
+
+function getTimezoneSignal(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && tz.trim()) return tz.trim();
+  } catch {
+    // Fallback to UTC offset below
+  }
+  return `offset:${new Date().getTimezoneOffset()}`;
+}
+
+/**
+ * Generates a deterministic Composite Device Fingerprint combining:
+ * 1. Screen dimensions (`width x height x colorDepth`)
+ * 2. Operating system / browser platform
+ * 3. System timezone
+ * 4. Lightweight HTML5 canvas rendering hash
+ */
+export function computeCompositeDeviceFingerprint(): string {
+  if (typeof window === 'undefined') return 'DEV-SSR';
+  if (cachedCompositeFingerprint) return cachedCompositeFingerprint;
+
+  const components = [
+    getScreenDimensionsSignal(),
+    getPlatformSignal(),
+    getTimezoneSignal(),
+    computeCanvasHash(),
+  ];
+
+  const digest = computeDeterministicHex64(components.join('|'));
+  const fingerprint = `DEV-${digest}`;
+  cachedCompositeFingerprint = fingerprint;
+
+  try {
+    localStorage.setItem(CLIENT_DEVICE_ID_KEY, fingerprint);
   } catch {
     // Ignore storage errors
   }
 
-  let randomPart = '';
+  return fingerprint;
+}
+
+export function getOrCreateClientDeviceId(): string {
+  return computeCompositeDeviceFingerprint();
+}
+
+export interface SealedStudentSessionEnvelope {
+  v: 2;
+  fp: string;
+  iat: number;
+  student: {
+    id: string;
+    name: string;
+    code: string;
+    unlockedAccess: {
+      chapters: number[];
+      intlMocks: number[];
+      arabicMocks: number[];
+      patterns: number[];
+    };
+    boundDeviceId: string;
+  };
+  sig: string;
+}
+
+function buildCanonicalSessionPayload(
+  iat: number,
+  student: SealedStudentSessionEnvelope['student']
+): string {
+  return [
+    String(iat),
+    student.id,
+    student.name,
+    student.code,
+    student.unlockedAccess.chapters.join(','),
+    student.boundDeviceId,
+  ].join('|');
+}
+
+/**
+ * Seals a verified Student session in localStorage bound directly to the current
+ * Composite Device Fingerprint so localStorage tampering or session copying fails validation.
+ */
+export function sealStudentSession(student: {
+  id: string;
+  name: string;
+  code: string;
+  unlockedAccess?: UnlockedAccess;
+  boundDeviceId?: string;
+}): string {
+  const fp = getOrCreateClientDeviceId();
+  const normalizedAccess = parseUnlockedAccess(student.unlockedAccess);
+  const evaluation = evaluateDeviceBinding(student.boundDeviceId, fp);
+  const boundDeviceId = evaluation.nextBoundString || fp;
+  const iat = Date.now();
+
+  const canonicalStudent: SealedStudentSessionEnvelope['student'] = {
+    id: String(student.id).trim(),
+    name: String(student.name).trim(),
+    code: String(student.code).trim(),
+    unlockedAccess: {
+      chapters: [...normalizedAccess.chapters],
+      intlMocks: [],
+      arabicMocks: [],
+      patterns: [],
+    },
+    boundDeviceId,
+  };
+
+  const sig = computeKeyedMacHex(
+    buildCanonicalSessionPayload(iat, canonicalStudent),
+    fp,
+    SESSION_SEAL_DOMAIN
+  );
+
+  const envelope: SealedStudentSessionEnvelope = {
+    v: 2,
+    fp,
+    iat,
+    student: canonicalStudent,
+    sig,
+  };
+
+  return JSON.stringify(envelope);
+}
+
+/**
+ * Verifies and unseals a stored student session envelope against the live
+ * Composite Device Fingerprint and integrity signature.
+ * Returns null if missing, copied from another device, or tampered with in DevTools.
+ */
+export function unsealStudentSession(raw: string | null | undefined): {
+  id: string;
+  name: string;
+  code: string;
+  unlockedAccess: UnlockedAccess;
+  boundDeviceId: string;
+} | null {
+  if (!raw || typeof raw !== 'string') return null;
+
+  let parsed: unknown;
   try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      randomPart = crypto.randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase();
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const env = parsed as Partial<SealedStudentSessionEnvelope>;
+  if (
+    env.v !== 2 ||
+    typeof env.fp !== 'string' ||
+    typeof env.iat !== 'number' ||
+    !Number.isFinite(env.iat) ||
+    typeof env.sig !== 'string' ||
+    !env.student ||
+    typeof env.student !== 'object'
+  ) {
+    return null;
+  }
+
+  const currentFp = getOrCreateClientDeviceId();
+  if (!constantTimeEquals(env.fp.trim(), currentFp)) {
+    return null;
+  }
+
+  const rawStudent = env.student as Partial<SealedStudentSessionEnvelope['student']>;
+  const id = typeof rawStudent.id === 'string' ? rawStudent.id.trim() : '';
+  const name = typeof rawStudent.name === 'string' ? rawStudent.name.trim() : '';
+  const code = typeof rawStudent.code === 'string' ? rawStudent.code.trim() : '';
+  if (!id || !name || !code) return null;
+
+  const normalizedAccess = parseUnlockedAccess(rawStudent.unlockedAccess);
+  const boundDeviceId = serializeBoundDeviceIds(parseBoundDeviceIds(rawStudent.boundDeviceId));
+
+  const canonicalStudent: SealedStudentSessionEnvelope['student'] = {
+    id,
+    name,
+    code,
+    unlockedAccess: {
+      chapters: [...normalizedAccess.chapters],
+      intlMocks: [],
+      arabicMocks: [],
+      patterns: [],
+    },
+    boundDeviceId,
+  };
+
+  const expectedSig = computeKeyedMacHex(
+    buildCanonicalSessionPayload(env.iat, canonicalStudent),
+    currentFp,
+    SESSION_SEAL_DOMAIN
+  );
+  if (!constantTimeEquals(env.sig.trim().toUpperCase(), expectedSig)) {
+    return null;
+  }
+
+  if (boundDeviceId) {
+    const bindingCheck = evaluateDeviceBinding(boundDeviceId, currentFp);
+    if (!bindingCheck.allowed) {
+      return null;
     }
-  } catch {
-    // Ignore
   }
 
-  if (!randomPart) {
-    randomPart = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
-      .slice(0, 16)
-      .toUpperCase();
-  }
+  return {
+    id: canonicalStudent.id,
+    name: canonicalStudent.name,
+    code: canonicalStudent.code,
+    unlockedAccess: {
+      chapters: Object.freeze([...canonicalStudent.unlockedAccess.chapters]) as number[],
+      intlMocks: [],
+      arabicMocks: [],
+      patterns: [],
+    },
+    boundDeviceId: canonicalStudent.boundDeviceId,
+  };
+}
 
-  const newDeviceId = `DEV-${randomPart}`;
-  try {
-    localStorage.setItem(CLIENT_DEVICE_ID_KEY, newDeviceId);
-  } catch {
-    // Ignore
-  }
-  return newDeviceId;
+/**
+ * Signs and verifies locally cached student registry entries so DevTools edits to
+ * `unlockedAccess` in localStorage cannot escalate chapter permissions offline.
+ */
+export function signLocalRegistryRecord(params: {
+  studentId: string;
+  studentCode: string;
+  unlockedAccess: UnlockedAccess;
+  boundDeviceId: string;
+}): string {
+  const fp = getOrCreateClientDeviceId();
+  const normalizedAccess = parseUnlockedAccess(params.unlockedAccess);
+  const normalizedBound = serializeBoundDeviceIds(parseBoundDeviceIds(params.boundDeviceId));
+  const payload = [
+    params.studentId.trim().toLowerCase(),
+    params.studentCode.trim().toLowerCase(),
+    normalizedAccess.chapters.join(','),
+    normalizedBound,
+  ].join('|');
+  return computeKeyedMacHex(payload, fp, REGISTRY_SEAL_DOMAIN);
+}
+
+export function verifyLocalRegistryRecord(params: {
+  studentId: string;
+  studentCode: string;
+  unlockedAccess: UnlockedAccess;
+  boundDeviceId: string;
+  accessSig: unknown;
+}): boolean {
+  if (typeof params.accessSig !== 'string' || !params.accessSig.trim()) return false;
+  const expected = signLocalRegistryRecord({
+    studentId: params.studentId,
+    studentCode: params.studentCode,
+    unlockedAccess: params.unlockedAccess,
+    boundDeviceId: params.boundDeviceId,
+  });
+  return constantTimeEquals(params.accessSig.trim().toUpperCase(), expected);
 }
